@@ -64,8 +64,11 @@ accounts. A green dot means the service is running *and* its ports are
 listening; amber is partly up, red is down.
 
 There is also an optional **Telegram panel** (admins only) — buttons, not
-commands: dashboard, every protocol, accounts, online users, status and
-backup from your phone. Set it up from the menu.
+commands: dashboard, every protocol, accounts, online users, status,
+backup and **all 19 System & Tools options in terminal order**, from
+service status and Speedtest to change domain, update and uninstall.
+SlowDNS shows its real status and the same refusal as the terminal where
+UDP 53 belongs to Hysteria2/DNSTT. Set the panel up from the menu.
 
 ## Ports
 
