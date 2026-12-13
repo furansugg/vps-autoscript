@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# vps-autoscript - original, readable VPS tunnel installer.
+# © TECHCLIN · VPS-AUTOSCRIPT (vps-autoscript) - original, readable
+# VPS tunnel installer.
 #
 # No script password, no licence or IP check, no phone-home, no mystery
 # blobs. Ubuntu distro packages, the official XTLS Xray installer, the
@@ -49,14 +50,19 @@ set -Eeuo pipefail
 # bump it with CHANGELOG.md, never reuse a version, and add the exact
 # code commit and this file's hash to versions.json after pushing.
 SCRIPT_EDITION="vps-autoscript"
-SCRIPT_VERSION="1.0.0"
+SCRIPT_VERSION="1.0.1"
+# Display name only; SCRIPT_EDITION stays the internal id in the marker
+# and every update/rollback check. manage.py holds the same words for
+# the terminal and Telegram; this copy exists because the installer
+# runs before manage.py is on the box.
+SCRIPT_DISPLAY_NAME="VPS-AUTOSCRIPT"
 REPO_RAW="${VPS_AUTOSCRIPT_RAW:-https://raw.githubusercontent.com/techclin/vps-autoscript/main}"
 # sha256 of the component files in this repo; update these in the same
 # commit whenever manage.py, ssh_ws_proxy.py, ssh_payload_proxy.py,
 # telegram_bot.py or udp53_mux.py changes.
-MANAGE_SHA256="8dd950a050c9d3072cd7ea911036f8f45b00a46a31bb9378c48aa228ffc458f5"
+MANAGE_SHA256="c5ac8f44cba493a8e764f3d4ec8cb540325d766d88afe4873d36220effab2397"
 WS_SHA256="a8163f8178a98b9fb6c966114fbb0c688e9651799e1b993e351aff82f372a9f7"
-TELEGRAM_SHA256="a5e44190f82e709a5d21dc892f2387524f4bc5bec37799c093641108d68d8640"
+TELEGRAM_SHA256="d6f3a43d0784b75f196bd62ab8e0f626663de5b93f09bc6336814f4b3f28c32f"
 UDP53_SHA256="cef5f7b6b66160de36517c90513b182b452503f9018b4f874161fce25b814680"
 PAYLOAD_SHA256="3a06758ebbd6e164ed4297f4284a792bb660cb12c78337d850a7e2c802b8aeec"
 
@@ -126,6 +132,46 @@ write_version_marker() {
     mv -f "$tmp" "$STATE_DIR/version.json"
 }
 
+# The same header the terminal menu shows, plain (no colour: this also
+# lands in the install log): VPS art with © TECHCLIN block letters right
+# of it at 74 columns and up, the VPS art with plain branding at 64-73,
+# and no big art below that. The version is this installer's own. A
+# width may be passed in (the tests do); otherwise the terminal is asked
+# directly, because stdout here is a pipe into tee.
+print_header() {
+    local width="${1:-}"
+    if [[ -z "$width" && -r /dev/tty ]]; then
+        width="$(stty size < /dev/tty 2>/dev/null | awk '{print $2}')" || width=""
+    fi
+    [[ "$width" =~ ^[0-9]+$ ]] || width=80
+    printf '\n'
+    if (( width >= 74 )); then
+        printf '%s\n' \
+            '██╗   ██╗██████╗ ███████╗    © █████ ████  ███ █  █  ███ █    ███ █  █' \
+            '██║   ██║██╔══██╗██╔════╝        █   ███  █    ████ █    █     █  ██ █' \
+            '██║   ██║██████╔╝███████╗        █   █    █    █  █ █    █     █  █ ██' \
+            '╚██╗ ██╔╝██╔═══╝ ╚════██║        █   ████  ███ █  █  ███ ████ ███ █  █'
+        printf ' ╚████╔╝ ██║     ███████║    %s [ v%s ]\n' \
+            "$SCRIPT_DISPLAY_NAME" "$SCRIPT_VERSION"
+        printf '%s\n' '  ╚═══╝  ╚═╝     ╚══════╝    Xray · SSH · Hysteria2 · DNSTT'
+    elif (( width >= 64 )); then
+        printf '%s\n' \
+            '██╗   ██╗██████╗ ███████╗' \
+            '██║   ██║██╔══██╗██╔════╝    © TECHCLIN'
+        printf '██║   ██║██████╔╝███████╗    %s\n' "$SCRIPT_DISPLAY_NAME"
+        printf '╚██╗ ██╔╝██╔═══╝ ╚════██║    [ v%s ]\n' "$SCRIPT_VERSION"
+        printf '%s\n' \
+            ' ╚████╔╝ ██║     ███████║    Xray · SSH · Hysteria2 · DNSTT' \
+            '  ╚═══╝  ╚═╝     ╚══════╝'
+    else
+        printf '© TECHCLIN\n%s\n[ v%s ]\n' \
+            "$SCRIPT_DISPLAY_NAME" "$SCRIPT_VERSION"
+        if (( width >= 30 )); then
+            printf '%s\n' 'Xray · SSH · Hysteria2 · DNSTT'
+        fi
+    fi
+}
+
 log()  { printf '\n==> %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -140,7 +186,7 @@ while [[ $# -gt 0 ]]; do
         --domain) DOMAIN="${2:?--domain needs a value}"; shift 2 ;;
         --email)  EMAIL="${2:?--email needs a value}"; shift 2 ;;
         --skip-dns-check) SKIP_DNS_CHECK=1; shift ;;
-        -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,35p' "$0"; exit 0 ;;
         *) die "unknown argument: $1" ;;
     esac
 done
@@ -152,6 +198,7 @@ mkdir -p "$(dirname "$LOG_FILE")" "$STATE_DIR" "$LIB_DIR"
 # file, token and keys inside keep their own tight modes.
 chmod 751 "$STATE_DIR"
 exec > >(tee -a "$LOG_FILE") 2>&1
+print_header
 
 # --- One OS check, from ID + VERSION_ID (never the pretty name, so point
 # --- releases like 22.04.5 still match 22.04) ---------------------------
@@ -2079,7 +2126,7 @@ else
                then run: menu dnstt setup"
 fi
 cat <<EOF
-Version:       $SCRIPT_EDITION v$SCRIPT_VERSION
+Version:       © TECHCLIN · $SCRIPT_DISPLAY_NAME [ v$SCRIPT_VERSION ]  ($SCRIPT_EDITION)
 Domain:        $DOMAIN  ($SERVER_IPV4)
 Xray WS TLS:   443, 8443, 2096, 2087   /vmess /vless /trojan /ss
 Xray WS plain: 80, 8080, 8880          same paths

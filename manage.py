@@ -109,6 +109,14 @@ SLOWDNS_SETUP = os.environ.get(
 # this file reads the marker a verified install wrote, so the two can
 # never disagree about what is actually on the box.
 EDITION = "vps-autoscript"
+# Display branding only. EDITION above stays the internal id in the
+# version marker, manifest, state and update/rollback checks; these
+# are what people see, shared by the terminal and Telegram (which
+# imports this module). install.sh carries the same words literally,
+# because it runs before this file exists on the box.
+BRAND = "© TECHCLIN"
+DISPLAY_NAME = "VPS-AUTOSCRIPT"
+BRAND_PROTOCOLS = "Xray · SSH · Hysteria2 · DNSTT"
 VERSION_FILE = os.environ.get("VPS_AUTOSCRIPT_VERSION_FILE",
                               f"{ETC_DIR}/version.json")
 REPO_RAW_BASE = os.environ.get(
@@ -181,9 +189,10 @@ SPEEDTEST_BIN_SHA256 = "31f1124c5ab8acdae6b9fe1741e704df420f9f2e7d429679fabe6207
 # terminal) gets banner.plain.txt instead, the same text with the tags
 # stripped, regenerated on every banner change. A rerun never
 # overwrites an operator's own banner; only the exact old defaults
-# (the one-liner and the boxed one, by hash) are upgraded.
+# (the one-liner, the boxed one and the pre-© TECHCLIN one, the last
+# two by hash) are upgraded.
 DEFAULT_BANNER = """<font color="#00E5FF"><b>✦ VPS-AUTOSCRIPT ✦</b></font><br>
-<font color="#B388FF"><b>Premium Tunnel Server · techclin</b></font><br>
+<font color="#B388FF"><b>© TECHCLIN · Premium Tunnel Server</b></font><br>
 <font color="#00E5FF">━━━━━━━━━━━━━━━━━━━━</font><br>
 <font color="#00E676"><b>✓ Welcome — you are connected!</b></font><br>
 <br>
@@ -204,6 +213,11 @@ DEFAULT_BANNER = """<font color="#00E5FF"><b>✦ VPS-AUTOSCRIPT ✦</b></font><b
 OLD_DEFAULT_BANNER = "Authorised tunnel accounts only.\n"
 OLD_BOXED_BANNER_SHA256 = (
     "855f78afba61b423aec06c52162478ad2c57b9faf35722e2f8bebfb1b27cb01d")
+# The v1.0.0 default, identical to today's except its brand line read
+# "Premium Tunnel Server · techclin". Exact hash only, so an operator
+# who edited even one character keeps their own banner.
+OLD_TECHCLIN_BANNER_SHA256 = (
+    "1f2565c58f2e2cbb3fe0d76bf404029ca78a2c8249dad7852252a64eecb313aa")
 
 SS_METHOD = "aes-256-gcm"
 # Xray protocols only. Hysteria2 is a separate daemon with its own
@@ -482,7 +496,8 @@ def banner_plain(text):
 
 def _is_old_default_banner(text):
     return (text == OLD_DEFAULT_BANNER or hashlib.sha256(
-        text.encode("utf-8")).hexdigest() == OLD_BOXED_BANNER_SHA256)
+        text.encode("utf-8")).hexdigest() in (OLD_BOXED_BANNER_SHA256,
+                                              OLD_TECHCLIN_BANNER_SHA256))
 
 
 def ensure_banner():
@@ -538,7 +553,7 @@ def banner_action(action, text=None):
         return ensure_banner()
     if action == "reset":
         set_banner(DEFAULT_BANNER)
-        print("banner reset to the vps-autoscript default")
+        print(f"banner reset to the {DISPLAY_NAME} default")
         return DEFAULT_BANNER
     if action == "disable":
         _enabled, current = read_banner()
@@ -713,24 +728,62 @@ _BANNER_ART = [
     " ╚████╔╝ ██║     ███████║",
     "  ╚═══╝  ╚═╝     ╚══════╝",
 ]
+# TECHCLIN in compact block letters, 39 columns a row, shown right of
+# the VPS art when the terminal is wide enough. The same art, word for
+# word, in every edition; only DISPLAY_NAME under it differs.
+_TECHCLIN_ART = [
+    "█████ ████  ███ █  █  ███ █    ███ █  █",
+    "  █   ███  █    ████ █    █     █  ██ █",
+    "  █   █    █    █  █ █    █     █  █ ██",
+    "  █   ████  ███ █  █  ███ ████ ███ █  █",
+]
+
+
+def version_badge(installed=None):
+    """The prominent version, e.g. [ v1.0.1 ]. No marker (or an
+    unusable one) is [ version unknown ], never a guessed number:
+    the marker a verified install wrote is the only source."""
+    label = _version_label(installed)
+    return "[ version unknown ]" if label == "unknown" else f"[ {label} ]"
+
+
+def _brand_rows(width):
+    """© TECHCLIN · edition [ version ], split over two lines rather
+    than clipped when the box is too narrow for one."""
+    name = _head(f"{BRAND} · {DISPLAY_NAME}")
+    badge = _accent(version_badge())
+    one = name + " " + badge
+    return [one] if _vlen(one) <= width - 4 else [name, badge]
 
 
 def _banner(width=None):
+    """The main header. The VPS art is padded to 27 columns; with a
+    2-space gap and a 41-column right side ("© " plus the 39-column
+    TECHCLIN block) that is exactly the inside of a 74-column box, so
+    74 and up gets the full art, 64-73 the VPS art with the branding
+    in plain bold beside it, and anything narrower no big art at all.
+    Nothing is ever clipped: a line that would not fit is left out or
+    put on its own line. _term_width caps at 80, but a wider width
+    asked for directly still renders inside its own box."""
     width = width or _term_width()
-    version = _version_label()
-    version = version if version != "unknown" else "version unknown"
+    badge = version_badge()
     if width < 64:
-        rows = [_head("VPS · AUTOSCRIPT"),
-                _dim(f"premium tunnel panel · {version} · "
-                     f"Ubuntu 22.04/24.04/26.04")]
+        rows = [_head(BRAND), _head(DISPLAY_NAME), _accent(badge)]
+        if len(BRAND_PROTOCOLS) <= width - 4:
+            rows.append(_dim(BRAND_PROTOCOLS))
         return _box("", rows, width, style="double")
-    side = ["", _head("A U T O S C R I P T"),
-            _accent(f"premium tunnel panel · {version}"),
-            _dim("Xray · SSH · Hysteria2 · DNSTT"),
-            _dim("no script password"), ""]
-    rows = []
-    for art, text in zip(_BANNER_ART, side):
-        rows.append("  " + _paint(_pad(art, 27), 1, 36) + "  " + text)
+    room = width - 4 - 27 - 2          # the right side's columns
+    protocols = (_dim(BRAND_PROTOCOLS)
+                 if len(BRAND_PROTOCOLS) <= room else "")
+    if width >= 74:
+        side = [_head(("© " if i == 0 else "  ") + row)
+                for i, row in enumerate(_TECHCLIN_ART)]
+        side += [_head(DISPLAY_NAME) + " " + _accent(badge), protocols]
+    else:
+        side = ["", _head(BRAND), _head(DISPLAY_NAME), _accent(badge),
+                protocols, ""]
+    rows = [_paint(_pad(art, 27), 1, 36) + "  " + text
+            for art, text in zip(_BANNER_ART, side)]
     return _box("", rows, width, style="double")
 
 
@@ -1146,6 +1199,7 @@ def _dashboard(state, width=None):
 def _mini_header(state, title, width=None, note=""):
     width = width or _term_width()
     rows = [_head(title) + (_dim(f"   {note}") if note else "")]
+    rows += _brand_rows(width)
     rows.append(_dim(_clip(f"{state['domain']}  ·  "
                            f"{server_ipv4() or ''}  ·  "
                            f"{datetime.datetime.now():%a %d %b · %H:%M}",
@@ -3855,7 +3909,8 @@ def system_information(state):
 def system_info(state):
     info = system_information(state)
     installed = info["installed"]
-    print(f"script:  {EDITION} {_version_label(installed)}"
+    print(f"script:  {DISPLAY_NAME} {version_badge(installed)}"
+          f"  ({EDITION})"
           + (f"  installed {installed['installed_at']}"
              if installed["installed_at"] else "")
           + (f"  ({installed['note']})" if installed["note"] else ""))
@@ -4839,7 +4894,7 @@ def uninstall(state, yes=False):
         else:
             print("sshd -t failed without our drop-in, so SSH was NOT "
                   "reloaded; fix /etc/ssh/sshd_config before you log out")
-    print("vps-autoscript removed. Packages (nginx, HAProxy, Xray, "
+    print(f"{DISPLAY_NAME} removed. Packages (nginx, HAProxy, Xray, "
           "OpenVPN, Dropbear and the rest), the TLS certificate under "
           "/etc/letsencrypt and any backups were left in place on purpose")
 
@@ -6603,7 +6658,8 @@ def _version_label(installed=None):
 
 def print_version():
     installed = installed_version()
-    print(f"{EDITION} {_version_label(installed)}")
+    print(f"{BRAND} · {DISPLAY_NAME} {version_badge(installed)}")
+    print(f"edition: {EDITION}")
     if installed["known"]:
         print(f"installer sha256: "
               f"{installed['installer_sha256'] or 'unknown'}")
@@ -6942,7 +6998,8 @@ def run_update(state, digest):
 
 def _print_update_status(status):
     installed = status["installed"]
-    print(f"installed: {EDITION} {_version_label(installed)}"
+    print(f"installed: {DISPLAY_NAME} {version_badge(installed)}"
+          f"  ({EDITION})"
           + (f" (installed {installed['installed_at']})"
              if installed["installed_at"] else ""))
     if status["latest"]:
@@ -8453,7 +8510,8 @@ def _system_info_box(state, width=None, info=None):
     rows += _detail_rows([
         ("Domain", info["domain"]),
         ("IPv4", server_ipv4() or "unknown"),
-        ("Script", f"{info['edition']} {_version_label(installed)}"
+        ("Script", f"{DISPLAY_NAME} {version_badge(installed)}"
+                   f" · {info['edition']}"
                    + (f" · installed {installed['installed_at']}"
                       if installed.get("installed_at") else "")),
         ("OS", info["os"]),
@@ -9163,7 +9221,8 @@ def init_state(domain, force=False):
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        prog="menu", description="vps-autoscript account and service manager")
+        prog="menu", description=f"{BRAND} · {DISPLAY_NAME} account and "
+                    "service manager")
     sub = parser.add_subparsers(dest="command")
 
     def limits(p, quota=True):

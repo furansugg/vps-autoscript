@@ -1,4 +1,6 @@
-# vps-autoscript
+# © TECHCLIN · VPS-AUTOSCRIPT
+
+`vps-autoscript` — the terminal + Telegram edition, no web panel.
 
 A full tunnel server for **Ubuntu 22.04, 24.04 or 26.04 (x86_64)** — Xray,
 SSH, Hysteria2, DNSTT and OpenVPN, all managed from one simple menu.
@@ -8,8 +10,8 @@ code is here so you can read it before you run it.
 
 **Other editions** — install only one per VPS, they use the same ports and files:
 
-- [unified-vps-panel](https://github.com/techclin/unified-vps-panel) — this, plus a web panel
-- [unified-vps-panel-multi-language](https://github.com/techclin/unified-vps-panel-multi-language) — the web-panel edition, in 14 languages
+- [UNIFIED VPS](https://github.com/techclin/unified-vps-panel) (`unified-vps-panel`) — this, plus a web panel
+- [UNIFIED VPS GLOBAL](https://github.com/techclin/unified-vps-panel-multi-language) (`unified-vps-panel-multi-language`) — the web-panel edition, in 14 languages
 
 ## Features
 

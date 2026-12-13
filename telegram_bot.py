@@ -471,6 +471,14 @@ class Panel:
         used = total - mem.get("MemAvailable", 0)
         return used, total, shutil.disk_usage("/")
 
+    def _brand_line(self):
+        """© TECHCLIN · edition [ version ], from manage.py's constants
+        and the install marker, escaped like everything else here.
+        Short enough that fit() and Telegram's cap never notice it."""
+        mg = self.mg
+        return (f"<b>{esc(mg.BRAND)}</b> · <b>{esc(mg.DISPLAY_NAME)}</b> "
+                f"<b>{esc(mg.version_badge())}</b>")
+
     def dashboard(self):
         mg, state = self.mg, self.state()
         ram_used, ram_total, disk = self._resources()
@@ -481,11 +489,10 @@ class Panel:
         states = mg._service_states(state)
         green = sum(1 for v in states.values() if v == "green")
         lines = [
-            "⚡ <b>VPS AUTOSCRIPT</b>",
-            "<i>premium tunnel panel · "
-            + (mg._version_label()
-               if mg._version_label() != "unknown"
-               else "version unknown") + "</i>",
+            f"⚡ <b>{esc(mg.BRAND)}</b>",
+            f"<b>{esc(mg.DISPLAY_NAME)}</b>  "
+            f"<b>{esc(mg.version_badge())}</b>",
+            f"<i>{esc(mg.BRAND_PROTOCOLS)}</i>",
             "",
             f"🌐 <b>{esc(state['domain'])}</b>",
             f"🖥 <code>{esc(mg.server_ipv4() or 'unknown')}</code>"
@@ -790,8 +797,9 @@ class Panel:
                  self._kv("Domain", info["domain"], code=True),
                  self._kv("IPv4", mg.server_ipv4() or "unknown", code=True),
                  self._kv("Script",
-                          f"{info['edition']} "
-                          f"{mg._version_label(installed)}"
+                          f"{mg.DISPLAY_NAME} "
+                          f"{mg.version_badge(installed)}"
+                          f" · {info['edition']}"
                           + (f" · installed {installed['installed_at']}"
                              if installed.get("installed_at") else "")),
                  self._kv("OS", info["os"]),
@@ -903,7 +911,7 @@ class Panel:
 
     def system_tools_screen(self, notice=None):
         state = self.state()
-        lines = ["🛠 <b>System &amp; Tools</b>",
+        lines = ["🛠 <b>System &amp; Tools</b>", self._brand_line(),
                  f"<i>{esc(state['domain'])} · 19 options in 4 groups, "
                  f"the terminal menu's own</i>"]
         if notice:
@@ -931,6 +939,7 @@ class Panel:
         lines = [f"{SYSTEM_GROUP_ICONS.get(group['id'], '🛠')} "
                  f"<b>{esc(group['title'])}</b> "
                  f"<i>· page {group['page']}/{group['pages']}</i>",
+                 self._brand_line(),
                  f"<i>{esc(state['domain'])} · options "
                  f"{group['first']}–{group['last']} of 19</i>"]
         if notice:
@@ -1019,8 +1028,9 @@ class Panel:
         installed = (status or {}).get("installed") \
             or mg.installed_version()
         lines = [self._system_title("update-script"), "",
-                 f"<b>Installed:</b> <b>{esc(mg.EDITION)} "
-                 f"{esc(mg._version_label(installed))}</b>"
+                 f"<b>Installed:</b> <b>{esc(mg.DISPLAY_NAME)} "
+                 f"{esc(mg.version_badge(installed))}</b>"
+                 f" <i>({esc(mg.EDITION)})</i>"
                  + (f" · <code>{esc(installed['installed_at'])}</code>"
                     if installed.get("installed_at") else "")]
         if installed.get("note") and status is None:
@@ -2242,7 +2252,7 @@ class Panel:
         return fit(lines), kb(*rows)
 
     def banner_confirm(self, action):
-        label = ("reset it to the vps-autoscript default"
+        label = (f"reset it to the {self.mg.DISPLAY_NAME} default"
                  if action == "reset" else "disable it (text is kept)")
         return (f"📜 <b>Banner Message</b>\n\nReally {label}?",
                 kb([btn("✅ Yes", f"banner|{action}yes")],

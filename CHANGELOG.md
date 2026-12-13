@@ -1,9 +1,27 @@
 # Changelog
 
-Released versions of **vps-autoscript** (terminal + Telegram, no web
-panel). `versions.json` on main is the release manifest the update check
-reads; a version is only released once it is in there. See
+Released versions of **© TECHCLIN · VPS-AUTOSCRIPT**
+(`vps-autoscript`, terminal + Telegram, no web panel).
+`versions.json` on main is the release manifest the update check reads; a version is only released once it is in there. See
 [RELEASING.md](RELEASING.md) for how versions are numbered and cut.
+
+## v1.0.1
+
+- **© TECHCLIN headers, with the version up front.** The terminal menu
+  opens with the VPS art and TECHCLIN block letters beside it, the
+  edition name **VPS-AUTOSCRIPT** and a prominent `[ v1.0.1 ]` badge —
+  plainer branding on a narrower terminal, no big art at all on a phone,
+  and nothing clipped at any width. Submenus, the installer, the
+  Telegram dashboard and System & Tools, system information and the
+  version/update screens carry the same name and badge. An install with
+  no version marker still says `[ version unknown ]`, never a guessed
+  number. Display only: the internal edition id, state, services, files
+  and update/rollback checks are unchanged.
+- The default SSH banner now reads **© TECHCLIN**. An untouched old
+  default is upgraded on rerun; a banner you edited yourself is kept
+  exactly as it was, and a disabled one stays disabled.
+- A Python 3.10 syntax guard in the tests, so code the Ubuntu 22.04
+  interpreter would reject cannot ship again.
 
 ## v1.0.0
 

@@ -177,7 +177,9 @@ class MarkerAndSemver(Base):
                                side_effect=AssertionError("network")), \
                 contextlib.redirect_stdout(out):
             self.assertEqual(manage.main(["version"]), 0)
-        self.assertIn("vps-autoscript v1.0.0", out.getvalue())
+        self.assertIn("© TECHCLIN · VPS-AUTOSCRIPT [ v1.0.0 ]",
+                      out.getvalue())
+        self.assertIn("edition: vps-autoscript", out.getvalue())
 
     def test_version_in_banner_and_system_information(self):
         self.marker()
@@ -185,7 +187,8 @@ class MarkerAndSemver(Base):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             manage.system_info(dict(STATE))
-        self.assertIn("script:  vps-autoscript v1.0.0", out.getvalue())
+        self.assertIn("script:  VPS-AUTOSCRIPT [ v1.0.0 ]  (vps-autoscript)",
+                      out.getvalue())
 
 
 class Manifest(Base):
@@ -226,12 +229,11 @@ class Manifest(Base):
             with self.assertRaises(manage.ManageError, msg=repr(case)[:80]):
                 manage.validate_versions_manifest(case)
 
-    def test_repo_manifest_starts_empty_and_valid(self):
+    def test_repo_manifest_is_valid(self):
         body = json.loads((ROOT / "versions.json").read_text())
-        self.assertEqual(body, {"edition": "vps-autoscript",
-                                "versions": []})
-        self.assertEqual(manage.validate_versions_manifest(body)["versions"],
-                         [])
+        clean = manage.validate_versions_manifest(body)
+        self.assertEqual(clean["edition"], "vps-autoscript")
+        self.assertIn("1.0.0", [e["version"] for e in clean["versions"]])
 
     def test_fetch_network_and_json_errors_are_plain(self):
         with mock.patch.object(
@@ -719,7 +721,7 @@ class InstallerMarker(Base):
     def test_marker_only_after_verification_and_version_once(self):
         source = (ROOT / "install.sh").read_text()
         self.assertEqual(re.findall(r'(?m)^SCRIPT_VERSION="([^"]+)"$',
-                                    source), ["1.0.0"])
+                                    source), ["1.0.1"])
         self.assertEqual(re.findall(r'(?m)^SCRIPT_EDITION="([^"]+)"$',
                                     source), ["vps-autoscript"])
         failed = source.index("verification failed above")

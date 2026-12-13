@@ -756,7 +756,8 @@ class TelegramGrouped(Base):
         text = self.panel.system_info_screen()[0]
         self.assertNotIn("<pre>", text)
         for piece in ("<b>🖥 Server</b>", "<code>example.com</code>",
-                      "vps-autoscript v1.0.0", "Ubuntu 24.04.5 LTS",
+                      "VPS-AUTOSCRIPT [ v1.0.0 ] · vps-autoscript",
+                      "Ubuntu 24.04.5 LTS",
                       "<b>CPU:</b> AMD EPYC ×2", "<b>🧠 Resources</b>",
                       "<b>👥 Accounts</b>", "<b>🌐 Network</b>",
                       "TCP expected but not listening"):
