@@ -45,13 +45,18 @@
 
 set -Eeuo pipefail
 
+# The release version lives here and nowhere else. See RELEASING.md:
+# bump it with CHANGELOG.md, never reuse a version, and add the exact
+# code commit and this file's hash to versions.json after pushing.
+SCRIPT_EDITION="vps-autoscript"
+SCRIPT_VERSION="1.0.0"
 REPO_RAW="${VPS_AUTOSCRIPT_RAW:-https://raw.githubusercontent.com/techclin/vps-autoscript/main}"
 # sha256 of the component files in this repo; update these in the same
 # commit whenever manage.py, ssh_ws_proxy.py, ssh_payload_proxy.py,
 # telegram_bot.py or udp53_mux.py changes.
-MANAGE_SHA256="2eaff2a296e41ead25993f3040e27f49e1677086287119b443a62a3e98765284"
+MANAGE_SHA256="8dd950a050c9d3072cd7ea911036f8f45b00a46a31bb9378c48aa228ffc458f5"
 WS_SHA256="a8163f8178a98b9fb6c966114fbb0c688e9651799e1b993e351aff82f372a9f7"
-TELEGRAM_SHA256="0af96add81389adea8e869e765064994d5762cfd9a16b8326eb3163de1ffad8e"
+TELEGRAM_SHA256="a5e44190f82e709a5d21dc892f2387524f4bc5bec37799c093641108d68d8640"
 UDP53_SHA256="cef5f7b6b66160de36517c90513b182b452503f9018b4f874161fce25b814680"
 PAYLOAD_SHA256="3a06758ebbd6e164ed4297f4284a792bb660cb12c78337d850a7e2c802b8aeec"
 
@@ -93,6 +98,33 @@ TLS_DIR="$STATE_DIR/tls"
 PUBLIC_TCP=(22 80 109 143 443 445 777 1080 1194 2053 2087 2096 2222 2223
             8080 8388 8443 8880)
 PUBLIC_UDP=(53 443 1194 8388)
+
+# The exact file being run, remembered before anything can change
+# directory. Piped in on stdin there is no such file (BASH_SOURCE is
+# not $0 then), and the version marker says so with a null hash
+# instead of hashing whatever happens to sit in the working directory.
+INSTALLER_PATH="${BASH_SOURCE[0]:-}"
+if [[ -z "$INSTALLER_PATH" || "$INSTALLER_PATH" != "$0" || ! -f "$INSTALLER_PATH" ]]; then
+    INSTALLER_PATH=""
+elif [[ "$INSTALLER_PATH" != /* ]]; then
+    INSTALLER_PATH="$PWD/$INSTALLER_PATH"
+fi
+# Written only after verification passes, atomically: a failed install
+# never updates the marker, so it always names the last verified one.
+write_version_marker() {
+    local hash="" hash_json="null" tmp
+    if [[ -n "$INSTALLER_PATH" && -f "$INSTALLER_PATH" ]]; then
+        hash="$(sha256sum -- "$INSTALLER_PATH" | awk '{print $1}')"
+        [[ "$hash" =~ ^[0-9a-f]{64}$ ]] || hash=""
+    fi
+    [[ -n "$hash" ]] && hash_json="\"$hash\""
+    tmp="$(mktemp "$STATE_DIR/.version.json.XXXXXX")"
+    printf '{\n  "edition": "%s",\n  "version": "%s",\n  "installer_sha256": %s,\n  "installed_at": "%s"\n}\n' \
+        "$SCRIPT_EDITION" "$SCRIPT_VERSION" "$hash_json" \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$tmp"
+    chmod 600 "$tmp"
+    mv -f "$tmp" "$STATE_DIR/version.json"
+}
 
 log()  { printf '\n==> %s\n' "$*"; }
 warn() { printf 'warning: %s\n' "$*" >&2; }
@@ -2034,6 +2066,7 @@ else
     printf '  ok      DNSTT not set up yet (menu dnstt setup)\n'
 fi
 [[ $FAILED -eq 0 ]] || die "verification failed above; the install is NOT complete. See: systemctl --failed, and $LOG_FILE"
+write_version_marker
 
 log "Install complete and verified"
 if [[ -s "$STATE_DIR/dnstt.env" ]]; then
@@ -2046,6 +2079,7 @@ else
                then run: menu dnstt setup"
 fi
 cat <<EOF
+Version:       $SCRIPT_EDITION v$SCRIPT_VERSION
 Domain:        $DOMAIN  ($SERVER_IPV4)
 Xray WS TLS:   443, 8443, 2096, 2087   /vmess /vless /trojan /ss
 Xray WS plain: 80, 8080, 8880          same paths

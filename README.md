@@ -56,6 +56,14 @@ apt-get update -y && apt-get install -y wget && wget -O install.sh https://raw.g
 
 Rerunning the installer is safe: it keeps your packages, accounts and settings.
 
+**Versions and updates** — a verified install records its version
+(`menu version`). **System & Tools → Update script**, in the terminal or
+Telegram, checks the released versions and can update, repair/reinstall
+the same release, or roll back to a previous one — always the exact
+release commit, hash-verified, with a backup first. Rollback reruns the
+older installer keeping accounts and settings; it is not a snapshot, and
+Ubuntu packages are not downgraded. See [CHANGELOG.md](CHANGELOG.md).
+
 ## Manage it
 
 Type `menu`. Every protocol has its own submenu: create, trial, renew,

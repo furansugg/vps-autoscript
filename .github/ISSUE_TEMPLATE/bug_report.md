@@ -8,6 +8,7 @@ assignees: ''
 
 ⚠️ Before posting: hide passwords, UUIDs, DNSTT key, bot token and download links. Do not post your account card.
 
+**Script version:** (run `menu version`, or "unknown")
 **Ubuntu version:** 22.04 / 24.04 / 26.04
 **Fresh VPS or rerun?**
 **Install finished in one run?** If not, where did it stop? (screenshot of the error, no secrets)
