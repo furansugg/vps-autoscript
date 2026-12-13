@@ -1,1 +1,12 @@
-{"edition": "vps-autoscript", "versions": []}
+{
+  "edition": "vps-autoscript",
+  "versions": [
+    {
+      "version": "1.0.0",
+      "commit": "f84da8fb9dbf8114eda73e3f9ce25b8830059cd8",
+      "installer_sha256": "a84fd126cc02deb2494a8b4709753a75539b22cf15d389b1ee3f8b3418c4ee0f",
+      "released": "2026-12-13",
+      "state_version": 2
+    }
+  ]
+}
