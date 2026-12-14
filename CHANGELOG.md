@@ -1,233 +1,59 @@
 # Changelog
 
-Released versions of **© TECHCLIN · VPS-AUTOSCRIPT**
-(`vps-autoscript`, terminal + Telegram, no web panel).
-`versions.json` on main is the release manifest the update check reads; a version is only released once it is in there. See
-[RELEASING.md](RELEASING.md) for how versions are numbered and cut.
+© TECHCLIN · VPS-AUTOSCRIPT — terminal and Telegram, no web panel.
+Newest first.
 
 ## v1.0.2
 
-- **gRPC on 443 and 80, as well as 2053.** VMess, VLESS and Trojan
-  cards now carry **gRPC TLS 443**, **gRPC 80** and the existing
-  **gRPC TLS 2053** links, in that order on every panel; Shadowsocks
-  gains no gRPC, and no WS link, path or port changed. HAProxy still
-  routes by the decrypted first line, never by ALPN: on 80 and 443
-  only, a first line that is exactly the HTTP/2 client preface
-  (`PRI * HTTP/2.0`) goes to a loopback nginx h2c server (10008, the
-  same measured 512k per-stream window as 2053) instead of SSH, and
-  it is checked last, after every reserved WS/ACME/download path, so
-  no existing connection waits longer or routes differently. That
-  preface is the one honest loss to "any payload" on those two ports.
-  443 advertises `http/1.1,h2` in that order: ALPN is server
-  preference, so browsers, downloads and payload apps offering both
-  keep http/1.1 exactly as before and only h2-only gRPC clients
-  negotiate h2. gRPC links are port-specific (no gRPC on
-  8443/2096/2087/8080/8880), and port 80 has no TLS, which the cards
-  say plainly. Real client addresses now reach Xray on every gRPC
-  route -- HAProxy PROXY v2 or the 2053 peer, written by nginx over
-  any client-supplied `X-Forwarded-For`, trusted by the loopback-only
-  inbounds -- so gRPC IP limits count the real network instead of
-  loopback. Whether a given phone app imports the plain-80 or
-  VMess `alpn=h2` link is that app's decision; the server side is
-  the same Xray gRPC inbound on all three ports.
-- **Two measured SSH/Xray boosters, and no booster toggle.** An audit
-  that benchmarked the folklore list found two real things. First,
-  nginx's `http2_body_preread_size` is also the HTTP/2 per-stream
-  receive window it advertises, and its 64k default capped a single
-  Xray gRPC upload at about 3.3 Mbit/s at 150 ms; the gRPC server now
-  sets **512k** (measured with real Xray through this nginx shape:
-  3.32 to 24.4 Mbit/s single-stream upload at 150 ms / 100 Mbit/s,
-  download unchanged, because that window is the phone client's).
-  512k rather than 1m/2m bounds a hostile connection's window on a
-  1 GB box. Second, **`initcwnd 20`** on the one main-table default
-  route per family, IPv4 and IPv6: about one round trip saved on
-  every new TCP connection the server sends on (Xray download starts,
-  TLS first flights), nothing steady-state and never idle ping. The
-  existing route is replayed field for field -- gateway, dev, proto,
-  metric, src, onlink, locks, RA expiry -- multiple, multipath or
-  custom defaults and an operator's own initcwnd are left alone, the
-  boot unit applies it and the enforce timer repairs a late or
-  renewed DHCP/RA route, and a failure can fail neither boot nor
-  install. Nothing is written to netplan/networkd, so uninstall or
-  rollback simply stops reapplying it. Sniffing, Dropbear behind
-  SSH-WS, buffer sizes, mux, early data, TFO, MSS clamping, ECN,
-  CAKE and NOTRACK were all measured or checked and deliberately not
-  changed; initrwnd measured no effect at all.
-- **UDP 53 stops doing per-query work it never needed, 1231 becomes the
-  MTU default, and conntrack doubles.** No "booster" toggle: stock
-  DNSTT has no turbo flag, BBR does not touch its UDP leg, and 1232 was
-  already the size competitors label super fast. What was real was
-  measured on a live 1-vCPU box. The multiplexer's DNS validation ran
-  per byte in Python (about 70 microseconds a query); the same strict
-  contract at C speed is about 11-13, with no classification
-  difference over the equivalence tests. DNSTT also had one backend
-  socket per resolver source port -- about 1,700 live for one phone,
-  plus a loopback conntrack entry a query. It now shares one socket:
-  the DNS ID is rewritten to one unique among pending queries, the
-  original ID, client and question are kept for 5 s in a bounded
-  table, and late, duplicate or mismatched replies are dropped.
-  Together that measured 429 to 243 microseconds of mux CPU a DNSTT
-  exchange (-43%) and 805 file descriptors to 6. Hysteria2 keeps its
-  per-client sockets exactly, so QUIC is unchanged, and a DNSTT flood
-  can no longer reach the mapping cap at all. Proven before shipping
-  with the real pinned dnstt-server and two simultaneous
-  dnstt-clients whose every query arrived from a fresh source port
-  carrying the same DNS ID: 512 KiB echoed each way per session,
-  hashes matching, FORMERR and a backend restart included. **1231
-  is the default** because a real resolver class advertises exactly
-  1231 (6,805 rejected queries on one box at 1232); it costs 1 byte a
-  response, **1232** stays available where resolvers allow it, and an
-  explicitly saved MTU is never overridden (published v1.0.1 saved
-  none, so existing installs get 1231).
-  Conntrack goes 32768 to 65536 with 16384 hash buckets where the
-  kernel accepts them, after one phone was measured at 27,120
-  entries; exempting UDP 53 from conntrack entirely is the bigger
-  step and waits for a throwaway box to prove the firewall change.
-  Speed still belongs to the resolver and the phone app: query rate,
-  loss and how many resolvers the app uses at once are not server
-  settings, and no number is promised here.
-- **Connect latency: the fixed quiet waits are gone.** A complete
-  any-payload header block is answered after a 20 ms grace instead of
-  500 ms of quiet, and a keyless SSH-WebSocket payload with nothing
-  pipelined after 50 ms instead of 400 ms (measured on loopback before
-  the change: 508 and 416 ms median). Pipelined blocks in one write,
-  the last Sec-WebSocket-Key, split blocks discarded until the SSH
-  banner, and malformed payloads with no blank line (still the full
-  quiet window) all behave as before. Dropbear is connected before the
-  payload is read, so its spawn overlaps the handshake, and HAProxy TLS
-  session resumption is on. This is connect and reconnect time, not
-  throughput: the proxies already move about 1.4 Gbit/s on loopback,
-  so download speed remains the carrier's and the phone app's window.
-- **The coloured banner is back on OpenSSH tunnel ports.** 2222/2223
-  (DNSTT included) serve the same coloured HTML banner as Dropbear;
-  port 22 keeps the plain text for admin terminals. Custom and disabled
-  banners need no special case.
+*2026-12-14 — faster connections*
 
-- **DNSTT lands on OpenSSH, SSH-WS stays on Dropbear.** The DNS tunnel's
-  upstream is now OpenSSH on 127.0.0.1:2223 instead of Dropbear 143;
-  SSH-WebSocket, any-payload and SSH-SSL are unchanged on Dropbear.
-  Same SSH accounts, quota and session limits (the watcher also knows
-  OpenSSH 9.8+'s `sshd-session`, so 26.04 sessions are counted), and
-  the same DNSTT domain and public key -- only the SSH host key inside
-  the tunnel changes, to OpenSSH's, so an app that pinned the old one
-  may ask once. Root is denied on the loopback 2223 route only
-  (Dropbear allowed no root at all) and public root login is left as
-  found; fail2ban now explicitly ignores loopback, and 26.04 exempts
-  it from OpenSSH's per-source penalties, because every DNSTT user
-  shares 127.0.0.1 and a few wrong passwords must not ban the tunnel
-  for everyone. The UDP 53 multiplexer cap bug is fixed with it: one
-  phone at about 655 queries a second sat exactly on the 4096 mapping
-  cap, rescanning all of them per new source port. DNSTT no longer has a
-  per-query socket at all (see the UDP 53 entry above), so it cannot
-  reach that cap; the cap itself is unchanged for Hysteria2.
-- **DNSTT MTU selector, 1231 by default, and no Dropbear in DNSTT
-  screens.** DNSTT check-login and online screens showed every SSH
-  session, Dropbear and OpenVPN included; they now show only OpenSSH
-  sessions and say plainly that public OpenSSH on 22/2222 is included
-  and the route is not separated. SSH screens, quota, session limits
-  and kick are unchanged. The new **DNSTT MTU** option (terminal and Telegram, same
-  order) offers **1231 · default**, **1232**, **1024** and **512**:
-  1231 works with resolvers that advertise 1231, 1232 carries 1 byte
-  more per response but queries from those resolvers are rejected,
-  and 1024/512 are slower compatibility fallbacks -- never higher,
-  and clients need no matching setting. The choice is
-  saved in state and kept by setup, reconfigure, disable, installer
-  reruns and restore; changing it restarts DNSTT only, and only when
-  it changed and DNSTT is enabled. `menu dnstt mtu 512` does the same.
-- **UDP gateway thread leak fixed** (a closed flow never woke its
-  reply thread; one phone left 695 threads live), Dropbear channel
-  window 256 to 512 KiB, HAProxy buffer 32 KiB, and the UDP 53
-  multiplexer no longer formats a debug string per packet.
-
-- **Latency and speed work, with nothing removed.** Every port, path,
-  link and option is exactly where it was. How much of this a phone
-  feels depends on the carrier: no server setting can empty a queue
-  that forms in the carrier's own network, so this is the server
-  stopping being part of the problem, not a promise of a number.
-- **SSH-WebSocket stops eating the CPU.** Frame unmasking ran once per
-  byte in Python on every upload; it is now one step per frame.
-  TCP_NODELAY is set on both legs of the WebSocket proxies and on the
-  UDP gateway (the any-payload proxy already had it; HAProxy in TCP
-  mode disables Nagle itself and has no knob to write).
-- **fq pacing actually reaches the network interface.** BBR was on and
-  `default_qdisc=fq` was set, but the device exists before the sysctl
-  file is applied, so the live interface kept the kernel's mq +
-  fq_codel. The boot unit now puts fq pacing on each queue (one fq on
-  a single-queue box), a rerun applies it without waiting for a
-  reboot, and clearing a speed limit returns to fq. A stored speed
-  limit still wins, HTB and fq_codel leaf unchanged; a custom qdisc
-  tree (HTB, CAKE, a provider's own) is left alone, and a kernel
-  without fq gets fq_codel back instead of a failed boot.
-- **Kernel buffers sized for a far phone.** At most 256 KiB unsent per
-  TCP socket, so a ping in a shared tunnel is not queued behind
-  megabytes of speedtest; 16 MiB TCP autotuning ceilings; PMTU
-  black-hole recovery; no slow-start restart after an idle pause; and
-  1 MiB default UDP socket buffers for DNSTT and the UDP gateway.
-  Ceilings, not allocations.
-- **Xray resolves through a checked DNS — a security fix as much as a
-  speed one.** A domain-form or sniffed target never matched the
-  private-address rule before, and the outbound dialed whatever the
-  resolver returned. Sniffing stays on, so a name a phone resolved at
-  home is still re-resolved near the server, but routing and dialing
-  now use the box's own resolver through Xray's DNS, a name with any
-  private answer is blocked, and Happy Eyeballs keeps dual-stack
-  names fast. The access log the IP limits read stays on.
-- **nginx gRPC:** a 64k read buffer (fewer syscalls on one vCPU), 4k
-  TLS records, and the shared TLS session cache Ubuntu ships none of.
-- **Hysteria2 and DNSTT are deliberately not "tuned".** Hysteria2's
-  default windows are already far above a phone uplink and a fixed
-  server bandwidth cannot know a carrier's rate; DNSTT is never
-  raised above upstream's 1232 MTU (and defaults 1 byte under it,
-  above), because raising it makes carrier resolvers refuse the
-  tunnel outright. Both get the kernel buffers and pacing
-  above, which is the part that is real.
+- **gRPC now works on 443 and 80**, as well as 2053. The new links
+  are on every VMess, VLESS and Trojan card. Port 80 has no TLS, and
+  some new apps refuse plain VLESS/Trojan there — use 443 or VMess.
+- **gRPC upload is faster**, and new Xray connections start faster.
+- **SSH payload and SSH-WS connect faster.** The old fixed waiting
+  time before answering is gone.
+- **Less freeze during heavy use.** Server network tuning that was
+  not really applied before is now applied. Your speed still depends
+  on your network provider.
+- **SSH-WS uses much less CPU.**
+- **DNSTT is faster and uses less CPU.** It now lands on OpenSSH;
+  SSH-WS stays on Dropbear. Accounts, domain and public key are the
+  same, but your app may ask once about the new SSH host key.
+- **DNSTT MTU choice:** 1231 (default), 1232, 1024 or 512. 1231
+  stops some networks rejecting DNSTT queries.
+- DNSTT screens now show only OpenSSH sessions.
+- The coloured banner is back on OpenSSH tunnel ports 2222/2223.
+  Port 22 stays plain.
+- Fixes: a UDP gateway leak, gRPC IP limits now count your real
+  address, Xray blocks private addresses even when given a domain
+  name, and updates restart the Telegram bot so its menus are not
+  left old.
+- Nothing was removed. All old ports, paths and links still work.
 
 ## v1.0.1
 
-- **© TECHCLIN headers, with the version up front.** The terminal menu
-  opens with the VPS art and TECHCLIN block letters beside it, the
-  edition name **VPS-AUTOSCRIPT** and a prominent `[ v1.0.1 ]` badge —
-  plainer branding on a narrower terminal, no big art at all on a phone,
-  and nothing clipped at any width. Submenus, the installer, the
-  Telegram dashboard and System & Tools, system information and the
-  version/update screens carry the same name and badge. An install with
-  no version marker still says `[ version unknown ]`, never a guessed
-  number. Display only: the internal edition id, state, services, files
-  and update/rollback checks are unchanged.
-- The default SSH banner now reads **© TECHCLIN**. An untouched old
-  default is upgraded on rerun; a banner you edited yourself is kept
-  exactly as it was, and a disabled one stays disabled.
-- A Python 3.10 syntax guard in the tests, so code the Ubuntu 22.04
-  interpreter would reject cannot ship again.
+*2026-12-13 — new headers*
+
+- **© TECHCLIN headers**, with the script version shown clearly on
+  the terminal, Telegram and installer.
+- The default SSH banner now says © TECHCLIN. A banner you edited
+  yourself is kept.
+- Added a test so code Ubuntu 22.04 cannot run cannot ship again.
 
 ## v1.0.0
 
-The first versioned release: everything the script already does, now with
-a version on it.
+*2026-12-13 — first versioned release*
 
-- **Versioning, update checking and rollback.** A verified install records
-  its edition, version, installer hash and time. System & Tools →
-  **Update script** (terminal and Telegram) shows the installed version,
-  checks the released versions, and offers an update, a repair/reinstall
-  of the same release, or a rollback to a previous release. The installer
-  always comes from that release's exact commit, verified against the
-  manifest hash, with an automatic backup first. Also `menu version`,
-  `menu update`, `menu rollback`. Rollback reruns the older installer
-  keeping accounts, settings and certificates — it is not a snapshot, and
-  Ubuntu packages are not downgraded.
-- **Xray** — VMess, VLESS, Trojan and Shadowsocks over WebSocket (TLS and
-  non-TLS) and gRPC, Shadowsocks direct on 8388.
-- **SSH** — OpenSSH, Dropbear, SSH-WebSocket, SSH-SSL, and any payload on
-  every HAProxy port.
-- **Hysteria2** — UDP 443, UDP 53, and port hopping 20000–30000, all at
-  once.
-- **DNSTT** DNS tunnel sharing UDP 53, **OpenVPN** TCP/UDP 1194 with
-  `.ovpn` downloads, UDP gateway and SOCKS5.
-- **Accounts** — chosen usernames and passwords, quota, IP/device/session
-  limits, expiry, trials, online users, real per-session SSH GB quota.
-- **Panels** — the terminal menu and an admin-only Telegram panel with all
-  19 System & Tools options in terminal order.
-- Banner Message, Auto Reboot (6h/12h/24h/30d), backup and restore,
-  change domain, certificate tools, official Ookla Speedtest, free Let's
-  Encrypt certificate, BBR, fail2ban, vnStat and a firewall.
+- **Update, repair and rollback** from System & Tools, with a backup
+  taken first. Rollback keeps accounts, settings and certificates,
+  but it is not a full snapshot.
+- Xray: VMess, VLESS, Trojan and Shadowsocks, WebSocket and gRPC.
+- SSH: OpenSSH, Dropbear, SSH-WS, SSH-SSL and any payload.
+- Hysteria2, DNSTT, OpenVPN, UDP gateway and SOCKS5.
+- Accounts with quota, IP/session limits, expiry and trials.
+- Terminal menu and Telegram panel, with all 19 System & Tools
+  options on both.
+- Free Let's Encrypt certificate, BBR, fail2ban, firewall, backup
+  and restore, speedtest and auto reboot.
 - Ubuntu 22.04, 24.04 and 26.04, x86_64.
