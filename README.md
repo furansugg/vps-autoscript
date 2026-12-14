@@ -16,13 +16,14 @@ code is here so you can read it before you run it.
 ## Features
 
 - **Xray** — VMess, VLESS, Trojan and Shadowsocks. WebSocket (TLS and
-  non-TLS), gRPC, and Shadowsocks direct on 8388.
+  non-TLS), gRPC on 443, 80 and 2053, and Shadowsocks direct on 8388.
 - **SSH** — OpenSSH, Dropbear, SSH-WebSocket, SSH-SSL, and **any payload**:
   any method, any path, any Host, one request or many pipelined together
   (DarkTunnel, HTTP Injector, HTTP Custom style).
 - **Hysteria2** — UDP 443, UDP 53, and port hopping 20000–30000, all at
   once. Any SNI works; Allow Insecure is ON in every link.
-- **DNSTT** — real DNS tunnel to SSH, sharing UDP 53 with Hysteria2.
+- **DNSTT** — real DNS tunnel to OpenSSH, sharing UDP 53 with Hysteria2.
+  (SSH-WS stays on Dropbear.)
   Needs two DNS records (below).
 - **OpenVPN** — TCP and UDP 1194, with `.ovpn` download links. Plus UDP
   gateway (udpgw) and SOCKS5.
@@ -86,7 +87,7 @@ UDP 53 belongs to Hysteria2/DNSTT. Set the panel up from the menu.
 |---|---|
 | TLS (Xray WS, SSH payload/WS) | 443, 8443, 2096, 2087 |
 | Non-TLS (Xray WS, SSH payload/WS) | 80, 8080, 8880 |
-| Xray gRPC | 2053 |
+| Xray gRPC | 443 (TLS), 80 (plain, no TLS), 2053 (TLS) |
 | Shadowsocks direct | 8388 TCP/UDP |
 | OpenSSH | 22, 2222, 2223 |
 | Dropbear | 109, 143 |
@@ -98,7 +99,10 @@ UDP 53 belongs to Hysteria2/DNSTT. Set the panel up from the menu.
 | DNSTT | UDP 53 (shared with Hysteria2) |
 
 Xray paths: `/vmess`, `/vless`, `/trojan`, `/ss`. SSH-WS: `/ssh-ws`.
-OpenVPN-WS: `/ovpn-ws`. Any other payload goes to SSH.
+OpenVPN-WS: `/ovpn-ws`. Any other payload goes to SSH — with one
+exception: on 80/443, a first line exactly `PRI * HTTP/2.0` (the
+HTTP/2 preface) is gRPC, not SSH. gRPC links are port-specific
+(443/80/2053 only); WS links still answer on every TLS/plain port.
 
 ## DNSTT setup
 
@@ -112,6 +116,14 @@ NS   t.vpn.example.com    ->  tns.vpn.example.com
 No AAAA record, and nothing else under `t.vpn.example.com`. Then `menu` →
 **DNSTT** → Setup / reconfigure, or **Setup DNSTT** in Telegram.
 Hysteria2 on UDP 53 works without these records.
+
+**DNSTT MTU** defaults to **1231**, because it works with resolvers that
+advertise 1231. 1232 carries 1 byte more per response, but queries from
+those resolvers are rejected; 1024 and 512 are slower compatibility
+fallbacks. Change it in the DNSTT menu if you want — clients need no
+matching setting, and an MTU you saved explicitly is never overridden.
+A short `t.` domain helps upload, and using several resolvers at once is
+a phone-app setting, not a server one.
 
 ## Good to know
 

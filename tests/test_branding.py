@@ -276,14 +276,14 @@ class InstallerAndRelease(Base):
 
     def test_version_bumped_manifest_untouched(self):
         self.assertIn('\nSCRIPT_EDITION="vps-autoscript"\n', self.install)
-        self.assertIn('\nSCRIPT_VERSION="1.0.1"\n', self.install)
+        self.assertIn('\nSCRIPT_VERSION="1.0.2"\n', self.install)
         self.assertIn('\nSCRIPT_DISPLAY_NAME="VPS-AUTOSCRIPT"\n',
                       self.install)
         manifest = json.loads((ROOT / "versions.json").read_text())
         self.assertEqual(manifest["edition"], "vps-autoscript")
         self.assertEqual([v["version"] for v in manifest["versions"]],
-                         ["1.0.0"])   # v1.0.1 is not released yet
-        self.assertIn("## v1.0.1", (ROOT / "CHANGELOG.md").read_text())
+                         ["1.0.0", "1.0.1"])   # v1.0.2 unreleased
+        self.assertIn("## v1.0.2", (ROOT / "CHANGELOG.md").read_text())
         self.assertIn("# © TECHCLIN · VPS-AUTOSCRIPT",
                       (ROOT / "README.md").read_text())
 
@@ -303,7 +303,7 @@ class InstallerAndRelease(Base):
             text = got.stdout
             self.assertIn("©", text, width)
             self.assertIn("VPS-AUTOSCRIPT", text, width)
-            self.assertIn("[ v1.0.1 ]", text, width)
+            self.assertIn("[ v1.0.2 ]", text, width)
             if width >= 74:
                 for row in TECHCLIN_ART:
                     self.assertIn(row, text, width)
