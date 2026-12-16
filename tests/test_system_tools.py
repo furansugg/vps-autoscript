@@ -746,7 +746,7 @@ class TelegramGrouped(Base):
         self.assertIn("⚪ DNSTT — not enabled; optional", text)
         self.assertIn("<code>nginx · tcp 2053", text)
 
-        text = self.panel.ports_screen()[0]
+        text = self.panel.ports_table_screen()[0]
         self.assertNotIn("<pre>", text)
         self.assertIn("🟢 <b>1</b> up", text)
         self.assertLess(text.index("Needs attention"), text.index("🟢 Up"))
@@ -774,7 +774,7 @@ class TelegramGrouped(Base):
                                return_value=[]):
             self.assertIn("No services",
                           self.panel.service_status_screen()[0])
-        self.assertIn("No ports", self.panel.ports_screen([])[0])
+        self.assertIn("No ports", self.panel.ports_table_screen([])[0])
         empty = {"totals": None, "source": "empty", "detail": "",
                  "interfaces": []}
         self.assertIn("no data yet", self.panel.bandwidth_screen(empty)[0])

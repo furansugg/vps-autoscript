@@ -77,7 +77,7 @@ COMMANDS = [
     ("online", "Who is connected now"),
     ("list", "All accounts"),
     ("expired", "Expired and expiring accounts"),
-    ("ports", "Port table"),
+    ("ports", "Ports"),
     ("system", "System & Tools"),
     ("speedtest", "Speedtest (Ookla)"),
     ("backup", "Dated backup on the server"),
@@ -752,13 +752,57 @@ class Panel:
             + (" <i>Xray restarted; reconnect the VPN to test.</i>"
                if changed else " <i>Already in that state.</i>"))
 
-    def ports_screen(self, status=None):
+    def ports_screen(self, notice=None, settings=None):
+        """Option 3: the saved setting, then manage.PORTS_OPTIONS in
+        the terminal's own names and order. The old direct callbacks
+        (ports, st|ports) land here; the table is option 1."""
+        mg = self.mg
+        status = mg.ports_setting_status(settings)
+        lines = [self._system_title("ports")]
+        if notice:
+            lines += ["", notice]
+        lines += [
+            "",
+            self._kv("Mode", status["mode_label"]),
+            self._kv("Specific opened",
+                     ", ".join(map(str, status["specific_opened"]))
+                     or "none"),
+            self._kv("Specific closed",
+                     ", ".join(map(str, status["specific_closed"]))
+                     or "none"),
+            self._kv("Outgoing", "open"),
+            "",
+            f"<i>{esc(mg.PORTS_NOTE)}</i>",
+        ]
+        rows = [[btn(f"{number}. {label}", f"st|ports|{sub}")]
+                for number, (label, sub) in enumerate(
+                    zip(mg.PORTS_OPTIONS,
+                        ("view", "open-all", "close-all", "open",
+                         "close")), 1)]
+        return fit(lines), self._system_rows("ports", *rows)
+
+    def do_ports(self, action, port=None):
+        mg = self.mg
+        with mg.system_mutation_lock():
+            settings = mg.change_ports(action, port)
+        if action in ("open", "close"):
+            notice = (f"✅ <b>Port {mg.validate_specific_port(port)} "
+                      f"{'opened' if action == 'open' else 'closed'}"
+                      f"</b> <i>(incoming TCP + UDP)</i>")
+        else:
+            notice = (f"✅ <b>{esc(mg.PORTS_MODE_LABELS[settings['mode']])}"
+                      f".</b>")
+        return self.ports_screen(notice, settings)
+
+    def ports_table_screen(self, status=None):
         mg = self.mg
         status = mg.ports_status() if status is None else status
-        lines = [self._system_title("ports"), ""]
+        lines = [self._system_title("ports"), "",
+                 f"<b>1. {esc(mg.PORTS_OPTIONS[0])}</b>", ""]
         if not status:
             lines.append("<i>No ports to report.</i>")
-            return fit(lines), self._system_rows("ports")
+            return fit(lines), self._system_rows(
+                "ports", [btn("🔌 Ports", "st|ports")])
         up = [r for r in status if mg._PORT_MARKS.get(r["mark"]) == "green"]
         attention = [r for r in status
                      if mg._PORT_MARKS.get(r["mark"]) in ("red", "amber")
@@ -784,7 +828,8 @@ class Panel:
         section("🟢 Up", up)
         section("⚪ Off / not checked", other)
         return fit(lines), self._system_rows(
-            "ports", [btn("🔄 Refresh", "st|ports")])
+            "ports", [btn("🔄 Refresh", "st|ports|view"),
+                      btn("🔌 Ports", "st|ports")])
 
     def system_info_screen(self, state=None, info=None):
         mg = self.mg
@@ -1121,7 +1166,7 @@ class Panel:
         if tool_id == "service-status":
             return self.service_status_screen()
         if tool_id == "ports":
-            return self.ports_screen()
+            return self.ports_screen(notice)
         if tool_id == "system-information":
             return self.system_info_screen(state)
         if tool_id == "bandwidth":
@@ -1289,6 +1334,14 @@ class Panel:
                         "older release, or anything else to cancel.",
             "delete": "Type <b>DELETE</b> to go ahead, or anything else "
                       "to cancel.",
+            "port-open": "🔌 Port number to open?\n"
+                         "<i>One number, incoming TCP + UDP together. "
+                         "Script ports and UDP 20000-30000 cannot be "
+                         "changed here.</i>",
+            "port-close": "🔌 Port number to close?\n"
+                          "<i>One number, incoming TCP + UDP together. "
+                          "Script ports and UDP 20000-30000 cannot be "
+                          "changed here.</i>",
         }
         lines = [self._system_title(tool_id), ""]
         if flow["data"].get("heading"):
@@ -1355,6 +1408,8 @@ class Panel:
                         "run."), True
                 return self._start_system_job(
                     tool_id, {"sha256": flow["data"]["sha256"]}), True
+            if step in ("port-open", "port-close"):
+                return self.do_ports(step.split("-", 1)[1], text), True
             if step == "delete":
                 if text != "DELETE":
                     return self.system_group_screen(
@@ -1397,6 +1452,25 @@ class Panel:
         sub = parts[2] if len(parts) > 2 else None
         if sub is None:
             return self.system_tool_screen(tool_id), None, False
+        if tool_id == "ports" and sub == "view":
+            return self.ports_table_screen(), None, False
+        if tool_id == "ports" and sub == "open-all":
+            return self.do_ports("open-all"), None, True
+        if tool_id == "ports" and sub == "close-all":
+            screen = (fit([self._system_title(tool_id), "",
+                           f"<b>3. {esc(mg.PORTS_OPTIONS[2])}</b>", "",
+                           f"🟡 {esc(mg.PORTS_CLOSE_WARNING)}", "",
+                           f"<i>{esc(mg.PORTS_NOTE)}</i>"]),
+                      self._system_rows(
+                          tool_id,
+                          [btn("✅ Yes", "st|ports|close-allyes")],
+                          [btn("✖️ Cancel", "st|ports")]))
+            return screen, None, False
+        if tool_id == "ports" and sub == "close-allyes":
+            return self.do_ports("close-all"), None, True
+        if tool_id == "ports" and sub in ("open", "close"):
+            flow = self._system_flow(tool_id, f"port-{sub}")
+            return self._system_flow_screen(flow), flow, False
         if tool_id == "change-domain" and sub == "form":
             flow = self._system_flow(tool_id, "domain")
             return self._system_flow_screen(flow), flow, False

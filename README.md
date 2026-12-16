@@ -41,7 +41,9 @@ code is here so you can read it before you run it.
   (downloaded from Ookla, not in this repo); running a test accepts
   Ookla's licence and GDPR terms.
 - Free Let's Encrypt certificate, renewed automatically. BBR, fail2ban,
-  vnStat and a firewall are set up for you.
+  vnStat is set up for you, and **all ports are open by default,
+  TCP and UDP** — another app you install just works. The **Ports**
+  menu can close them again.
 
 ## What you need
 
@@ -97,6 +99,22 @@ UDP 53 belongs to Hysteria2/DNSTT. Set the panel up from the menu.
 | SOCKS5 | 1080 |
 | Hysteria2 | UDP 443, UDP 53, UDP 20000–30000 (hopping) |
 | DNSTT | UDP 53 (shared with Hysteria2) |
+
+These are the ports this script uses. By default every port is open,
+so another app on a free port is reachable without touching UFW.
+**System & Tools → 3. Ports** (terminal or Telegram) can close all
+ports not used by the script, open them all again, or open/close one
+specific port. The menu controls incoming TCP + UDP together;
+outgoing always stays open, or tunnels and updates would break. Your
+choice is saved and updates keep it. Script ports always stay open
+and cannot be changed there.
+
+Plain warning: with all ports open, an app that listens on a public
+address is on the internet — give it a strong password. fail2ban
+stays on, internal services stay on loopback, incoming UDP
+20000–30000 goes to Hysteria2, your own extra UFW or iptables rules
+can still override the menu's default, and a firewall in your
+provider's panel can still block ports.
 
 Xray paths: `/vmess`, `/vless`, `/trojan`, `/ss`. SSH-WS: `/ssh-ws`.
 OpenVPN-WS: `/ovpn-ws`. Any other payload goes to SSH — with one

@@ -3,6 +3,26 @@
 © TECHCLIN · VPS-AUTOSCRIPT — terminal and Telegram, no web panel.
 Newest first.
 
+## v1.0.3
+
+*2026-12-16 — all ports open, and a Ports menu*
+
+- **All ports are open by default, TCP and UDP.** Install another app
+  on any free port and it is reachable from outside, with no firewall
+  change. Updating an older install opens it too.
+- **New Ports menu** (System & Tools → 3. Ports, terminal and
+  Telegram): view the current ports, open all ports not used by the
+  script, close them all, or open/close one specific port. Incoming
+  TCP + UDP together; outgoing always stays open, or tunnels and
+  updates would break. Your choice is saved, so updates keep it.
+- Script ports always stay open and cannot be changed there, and
+  incoming UDP 20000–30000 still goes to Hysteria2.
+- Plain warning: with all ports open, an app that listens on a public
+  address is reachable from the internet, so give it a strong
+  password. fail2ban stays on, this script's internal services stay
+  private on loopback, and a firewall in your VPS provider's panel is
+  outside this script.
+
 ## v1.0.2
 
 *2026-12-14 — faster connections*
