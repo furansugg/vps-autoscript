@@ -51,7 +51,7 @@ set -Eeuo pipefail
 # bump it with CHANGELOG.md, never reuse a version, and add the exact
 # code commit and this file's hash to versions.json after pushing.
 SCRIPT_EDITION="vps-autoscript"
-SCRIPT_VERSION="1.0.3"
+SCRIPT_VERSION="1.0.4"
 # Display name only; SCRIPT_EDITION stays the internal id in the marker
 # and every update/rollback check. manage.py holds the same words for
 # the terminal and Telegram; this copy exists because the installer
@@ -337,22 +337,47 @@ while [[ $SKIP_DNS_CHECK -eq 0 ]]; do
 done
 
 # --- Component files: local copies if present, else this repo, always
-# --- hash-verified (an empty or 404 download can never slip through) -----
+# --- hash-verified (an empty or 404 download can never slip through).
+# --- Never written over the live file: the copy/download lands in a temp
+# --- file in the same directory, is checked there (non-empty, pinned
+# --- sha256, compiles with this box's Python -- python3 is in the apt
+# --- stage above), given its mode, and only then renamed over the live
+# --- file in one step. A download cut halfway, a hash mismatch or code
+# --- this Python cannot run therefore changes nothing that was working;
+# --- the temp file is removed and the install stops saying so. ----------
 fetch_component() {
     local name="$1" expected="$2" dest="$3"
-    local script_dir
+    local script_dir tmp actual
     script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    tmp="$(mktemp "$(dirname "$dest")/.$name.XXXXXX")"
     if [[ -s "$script_dir/$name" ]]; then
-        cp "$script_dir/$name" "$dest"
-    else
-        curl -fsSL "$REPO_RAW/$name" -o "$dest"
+        if ! cp "$script_dir/$name" "$tmp"; then
+            rm -f "$tmp"
+            die "$name could not be copied from $script_dir; $dest was left unchanged"
+        fi
+    elif ! curl -fsSL "$REPO_RAW/$name" -o "$tmp"; then
+        rm -f "$tmp"
+        die "$name download failed: $REPO_RAW/$name; $dest was left unchanged"
     fi
-    [[ -s "$dest" ]] || die "$name downloaded empty"
-    local actual
-    actual="$(sha256sum "$dest" | awk '{print $1}')"
-    [[ "$actual" == "$expected" ]] \
-        || die "$name hash mismatch (got $actual). If you edited the component, update its sha256 in install.sh in the same commit."
-    python3 -m py_compile "$dest"
+    if [[ ! -s "$tmp" ]]; then
+        rm -f "$tmp"
+        die "$name downloaded empty; $dest was left unchanged"
+    fi
+    actual="$(sha256sum "$tmp" | awk '{print $1}')" || actual=""
+    if [[ "$actual" != "$expected" ]]; then
+        rm -f "$tmp"
+        die "$name hash mismatch (got $actual). If you edited the component, update its sha256 in install.sh in the same commit. $dest was left unchanged"
+    fi
+    # compile() on the bytes, not py_compile: the same syntax check, but
+    # no __pycache__ is left beside the temp file (or the live one).
+    if ! python3 -c 'import sys; compile(open(sys.argv[1], "rb").read(), sys.argv[2], "exec")' "$tmp" "$name"; then
+        rm -f "$tmp"
+        die "$name does not compile with this Python (see above); $dest was left unchanged"
+    fi
+    if ! chmod 755 "$tmp" || ! mv -f "$tmp" "$dest"; then
+        rm -f "$tmp"
+        die "$name verified, but could not be installed at $dest; $dest was left unchanged"
+    fi
 }
 log "Fetching and verifying components"
 fetch_component manage.py "$MANAGE_SHA256" "$LIB_DIR/manage.py"
@@ -672,8 +697,23 @@ systemctl restart dropbear
 # --- loopback or Shadowsocks, so none of them needs a certificate. ------
 log "Installing Xray (official XTLS installer)"
 XRAY_INSTALLER="$(mktemp)"
-curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh -o "$XRAY_INSTALLER"
-[[ -s "$XRAY_INSTALLER" ]] || die "Xray installer downloaded empty"
+# Upstream is deliberately unpinned (the official installer, latest
+# release), so there is no hash to check; what can be checked is that
+# the download finished, is not empty and is whole enough to parse,
+# before any of it runs. A download cut halfway stops here and the
+# installed Xray, if any, is never touched.
+if ! curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh -o "$XRAY_INSTALLER"; then
+    rm -f "$XRAY_INSTALLER"
+    die "Xray installer download failed: https://github.com/XTLS/Xray-install/raw/main/install-release.sh; the installed Xray was left unchanged"
+fi
+if [[ ! -s "$XRAY_INSTALLER" ]]; then
+    rm -f "$XRAY_INSTALLER"
+    die "Xray installer downloaded empty; the installed Xray was left unchanged"
+fi
+if ! bash -n "$XRAY_INSTALLER"; then
+    rm -f "$XRAY_INSTALLER"
+    die "Xray installer downloaded incomplete or invalid (bash syntax check failed, see above); the installed Xray was left unchanged"
+fi
 bash "$XRAY_INSTALLER" install
 rm -f "$XRAY_INSTALLER"
 [[ -x /usr/local/bin/xray ]] || die "Xray binary missing after official install"

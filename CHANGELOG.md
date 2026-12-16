@@ -3,6 +3,18 @@
 © TECHCLIN · VPS-AUTOSCRIPT — terminal and Telegram, no web panel.
 Newest first.
 
+## v1.0.4
+
+*2026-12-16 — a bad download cannot break a working server*
+
+- **Safer installs and updates.** Each part of the script is now
+  downloaded and checked first, and only then put in place. If your
+  connection cuts halfway, the working files already on the server
+  stay exactly as they were — just run the install again.
+- The Xray installer download is checked before it runs, so an
+  incomplete download stops there instead of running.
+- Nothing else changed. All ports, paths, links and menus are the same.
+
 ## v1.0.3
 
 *2026-12-16 — all ports open, and a Ports menu*
