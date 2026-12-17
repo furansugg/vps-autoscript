@@ -9,7 +9,7 @@ with its own `versions.json`.
 `X.Y.Z`, stored without the `v` (people may type `v1.0.0`; files never do).
 
 - **Patch** (`1.0.1`) — bug fixes only.
-- **Minor** (`1.1.0`) — a feature, or support for a new Ubuntu release.
+- **Minor** (`1.1.0`) — a feature, or support for a new OS release.
 - **Major** (`2.0.0`) — something breaking: ports, paths, state or
   behaviour an operator or client depends on.
 - README-only or test-only changes get **no bump** and no release.

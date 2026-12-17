@@ -175,6 +175,7 @@ class DownloadAudit(unittest.TestCase):
         targets = re.findall(r'\bcurl\b[^\n]* -o "([^"]+)"', INSTALL)
         self.assertEqual(targets, ["$tmp", "$XRAY_INSTALLER",
                                    "$HYSTERIA_TMP",
+                                   "$DNSTT_TMP/go.tgz",
                                    "$SPEEDTEST_TMP/speedtest.tgz"])
         self.assertNotRegex(INSTALL, r"(?m)^\s*wget\b")
         self.assertNotIn('-o "$dest"', INSTALL)
@@ -188,7 +189,7 @@ class DownloadAudit(unittest.TestCase):
     def test_version_and_changelog(self):
         self.assertEqual(
             re.findall(r'(?m)^SCRIPT_VERSION="([^"]+)"$', INSTALL),
-            ["1.0.4"])
+            ["1.0.5"])
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertRegex(changelog, r"(?m)^## v1\.0\.4$")
         self.assertIn("2026-12-16", changelog)

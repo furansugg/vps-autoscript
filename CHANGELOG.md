@@ -3,6 +3,26 @@
 © TECHCLIN · VPS-AUTOSCRIPT — terminal and Telegram, no web panel.
 Newest first.
 
+## v1.0.5
+
+*2026-12-17 — Hysteria2 updated, more systems supported*
+
+- **Hysteria2 v2.14.1.** Fixes leaks after failed logins and when
+  port-hopping connections close, so a busy server stays healthy.
+- **Ubuntu 20.04 and Debian 10, 11, 12 and 13 now work too**
+  (Ubuntu 22.04, 24.04 and 26.04 as before). Old systems like
+  Ubuntu 20.04 and Debian 10/11 no longer get security updates,
+  so a newer system is safer where you can choose.
+- **SSH payload, both ways.** Any payload works whether your app
+  waits for the 101 response or starts SSH straight away with no
+  response.
+- **Dropbear version menu** (SSH menu): 2019.78 default (more stable in our tests), short menu with Older versions and Newer versions submenus, Latest (system) selectable. 2019.78 is old, has no ed25519 host key and misses later security fixes, with a warning.
+- **Step-by-step installer screens** on a terminal; the full log is still saved on the server.
+- **OpenVPN payload works too.** The same any-payload on 443/80 now routes OpenVPN apps to OpenVPN and SSH apps to SSH automatically; /ovpn-ws stays real WebSocket.
+- **Web panel loads on OpenVPN.** The panel sits on the server's own public IP, which OpenVPN clients silently dropped, and some apps/browsers bypass tunnel DNS. Now traffic to the server IP goes direct while everything else stays in the VPN, so the panel loads while connected. Just disconnect and reconnect OpenVPN; downloading the fresh profile also works.
+- Same ports, paths, links, menus and accounts as before, and your
+  Hysteria links keep working as they are.
+
 ## v1.0.4
 
 *2026-12-16 — a bad download cannot break a working server*

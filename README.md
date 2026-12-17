@@ -2,7 +2,7 @@
 
 `vps-autoscript` — the terminal + Telegram edition, no web panel.
 
-A full tunnel server for **Ubuntu 22.04, 24.04 or 26.04 (x86_64)** — Xray,
+A full tunnel server for **Ubuntu 20.04, 22.04, 24.04 or 26.04, or Debian 10, 11, 12 or 13 (x86_64)** — Xray,
 SSH, Hysteria2, DNSTT and OpenVPN, all managed from one simple menu.
 
 This is the **main repo**. No script password, no licence check, and all the
@@ -47,7 +47,7 @@ code is here so you can read it before you run it.
 
 ## What you need
 
-- A fresh VPS with **Ubuntu 22.04, 24.04 or 26.04, x86_64**
+- A fresh VPS with **Ubuntu 20.04, 22.04, 24.04 or 26.04, or Debian 10, 11, 12 or 13, x86_64**
 - Root access
 - A domain already pointed to the VPS IP (an `A` record)
 
@@ -67,7 +67,7 @@ Telegram, checks the released versions and can update, repair/reinstall
 the same release, or roll back to a previous one — always the exact
 release commit, hash-verified, with a backup first. Rollback reruns the
 older installer keeping accounts and settings; it is not a snapshot, and
-Ubuntu packages are not downgraded. See [CHANGELOG.md](CHANGELOG.md).
+OS packages are not downgraded. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Manage it
 
@@ -174,6 +174,8 @@ Copyright (C) 2026 techclin. GPLv3, see [LICENSE](LICENSE): use it, change
 it, share it, but your version must stay open source under the same licence.
 
 Upstream tools keep their own licences: Hysteria2 is MIT, DNSTT is CC0, Xray
-and the Ubuntu packages are under their own licences. The Ookla Speedtest
+and the OS packages are under their own licences. The Ookla Speedtest
 CLI is proprietary, downloaded from Ookla at install time (pinned by hash),
 never bundled in this repo.
+
+Dropbear version: SSH menu → Dropbear version (or `menu dropbear-version`). 2019.78 is the default (more stable in our tests), then Older versions and Newer versions grouped, with Latest (system) selectable; 2019.78 is old, has no ed25519 host key and misses later security fixes.
