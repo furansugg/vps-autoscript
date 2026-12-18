@@ -51,6 +51,14 @@ code is here so you can read it before you run it.
 - Root access
 - A domain already pointed to the VPS IP (an `A` record)
 
+## Screenshots
+
+Terminal menu and Telegram panel (domain and IP blurred):
+
+| Terminal menu | Telegram panel |
+|---|---|
+| ![Terminal menu](docs/images/terminal-menu.svg) | ![Telegram panel](docs/images/telegram-panel.svg) |
+
 ## Install
 
 Copy, paste, done. Nothing to edit — the installer asks for your domain:
