@@ -3,6 +3,15 @@
 © TECHCLIN · VPS-AUTOSCRIPT — terminal and Telegram, no web panel.
 Newest first.
 
+## v1.0.7
+
+*2026-12-18*
+
+- **Dropbear SSH sessions now show in Online.** Before, only OpenSSH
+  sessions were listed.
+- **SSH quota, session/IP limits and autokill now count Dropbear
+  users correctly.** Xray and Hysteria were not affected.
+
 ## v1.0.6
 
 *2026-12-18*

@@ -52,7 +52,7 @@ set -Eeuo pipefail
 # bump it with CHANGELOG.md, never reuse a version, and add the exact
 # code commit and this file's hash to versions.json after pushing.
 SCRIPT_EDITION="vps-autoscript"
-SCRIPT_VERSION="1.0.6"
+SCRIPT_VERSION="1.0.7"
 # Display name only; SCRIPT_EDITION stays the internal id in the marker
 # and every update/rollback check. manage.py holds the same words for
 # the terminal and Telegram; this copy exists because the installer
@@ -62,7 +62,7 @@ REPO_RAW="${VPS_AUTOSCRIPT_RAW:-https://raw.githubusercontent.com/techclin/vps-a
 # sha256 of the component files in this repo; update these in the same
 # commit whenever manage.py, ssh_ws_proxy.py, ssh_payload_proxy.py,
 # telegram_bot.py, udp53_mux.py, socks5_proxy.py or openvpn_dns.py changes.
-MANAGE_SHA256="cdb7a470a65f8c32723f00812b0b11b715eda4daaed6392273d8de4b4da20d3e"
+MANAGE_SHA256="9fb9be26ffd4b75f947bc64543b6ce39e124682f3cc75c8694472381590b8feb"
 WS_SHA256="6cc655106eb292e8b0da00cbe2f38b770f16bd80c10bc675a6562db5a3d0714a"
 TELEGRAM_SHA256="f48bcdd00364bd928f7167cfe1fcdaa6438ef020431a5789b882888e7586418a"
 UDP53_SHA256="978c4dcd8d35fd330e22f2773d924d8dc250123b014fd6ba1c56492ac32547b7"
