@@ -282,7 +282,7 @@ class InstallerAndRelease(Base):
         manifest = json.loads((ROOT / "versions.json").read_text())
         self.assertEqual(manifest["edition"], "vps-autoscript")
         self.assertIn([v["version"] for v in manifest["versions"]],
-                      (["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4"],
+                      (["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5"],
                        ["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.0.6"]))  # before/after manifest
         self.assertIn("## v1.0.3", (ROOT / "CHANGELOG.md").read_text())
         self.assertIn("# © TECHCLIN · VPS-AUTOSCRIPT",

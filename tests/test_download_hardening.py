@@ -189,7 +189,7 @@ class DownloadAudit(unittest.TestCase):
     def test_version_and_changelog(self):
         self.assertEqual(
             re.findall(r'(?m)^SCRIPT_VERSION="([^"]+)"$', INSTALL),
-            ["1.0.5"])
+            ["1.0.6"])
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertRegex(changelog, r"(?m)^## v1\.0\.4$")
         self.assertIn("2026-12-16", changelog)
