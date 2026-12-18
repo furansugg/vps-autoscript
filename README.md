@@ -162,11 +162,14 @@ a phone-app setting, not a server one.
 
 ## Contact and support
 
-Questions, test reports and help: [Telegram group](https://t.me/+KfbiD7eYYME5Y2Y0)
+- **Questions, test reports and help:** [Telegram group](https://t.me/+KfbiD7eYYME5Y2Y0)
 
-Free forever. If it saved you money, a tip helps keep it maintained:
-**Binance ID** `383887370` · **Plasma** `@clin`. A star ⭐ and a test
-report help just as much.
+- **Free forever.** If it saved you money, a tip helps keep it maintained:
+
+  - **Binance ID:** `383887370`
+  - **Plasma:** `@clin`
+
+- A star ⭐ and a test report help just as much.
 
 ## Licence
 
