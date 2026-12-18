@@ -3,6 +3,17 @@
 © TECHCLIN · VPS-AUTOSCRIPT — terminal and Telegram, no web panel.
 Newest first.
 
+## v1.0.8
+
+*2026-12-18*
+
+- **Updating from old versions fixed.** The Dropbear service handover
+  no longer gets blocked by a leftover old Dropbear process, so
+  updates complete and the version marker moves.
+- **Dropbear build dependencies checked properly** (including zlib),
+  and after a fallback the default 2019.78 is retried on the next
+  install instead of being permanently demoted.
+
 ## v1.0.7
 
 *2026-12-18*

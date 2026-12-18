@@ -52,7 +52,7 @@ set -Eeuo pipefail
 # bump it with CHANGELOG.md, never reuse a version, and add the exact
 # code commit and this file's hash to versions.json after pushing.
 SCRIPT_EDITION="vps-autoscript"
-SCRIPT_VERSION="1.0.7"
+SCRIPT_VERSION="1.0.8"
 # Display name only; SCRIPT_EDITION stays the internal id in the marker
 # and every update/rollback check. manage.py holds the same words for
 # the terminal and Telegram; this copy exists because the installer
@@ -62,7 +62,7 @@ REPO_RAW="${VPS_AUTOSCRIPT_RAW:-https://raw.githubusercontent.com/techclin/vps-a
 # sha256 of the component files in this repo; update these in the same
 # commit whenever manage.py, ssh_ws_proxy.py, ssh_payload_proxy.py,
 # telegram_bot.py, udp53_mux.py, socks5_proxy.py or openvpn_dns.py changes.
-MANAGE_SHA256="9fb9be26ffd4b75f947bc64543b6ce39e124682f3cc75c8694472381590b8feb"
+MANAGE_SHA256="9ef7441aa8167dbaffa8f5577286efc6dd9d6326d520945573fb42fbf448666d"
 WS_SHA256="6cc655106eb292e8b0da00cbe2f38b770f16bd80c10bc675a6562db5a3d0714a"
 TELEGRAM_SHA256="f48bcdd00364bd928f7167cfe1fcdaa6438ef020431a5789b882888e7586418a"
 UDP53_SHA256="978c4dcd8d35fd330e22f2773d924d8dc250123b014fd6ba1c56492ac32547b7"
@@ -897,6 +897,29 @@ fi
 # system Latest is used so the install never breaks.
 "$LIB_DIR/manage.py" dropbear-version apply --no-restart \
     || warn "Dropbear version choice could not be reapplied; the previous Dropbear was kept"
+# A pre-systemd (sysv) Dropbear daemon can outlive updates and
+# keep holding 109/143: the unit then fails to bind, verification
+# fails and the update never completes. Stop the unit, kill any
+# leftover dropbear listener still on 109/143 (only the listener;
+# the restart can drop established Dropbear sessions, as any
+# update restart does), clear the failed state, then start clean.
+systemctl stop dropbear >/dev/null 2>&1 || true
+for _db_sig in TERM KILL; do
+    _db_pids="$(ss -tlnp '( sport = :109 or sport = :143 )' 2>/dev/null \
+        | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u || true)"
+    [[ -n "$_db_pids" ]] || break
+    for _db_pid in $_db_pids; do
+        if [[ "$(cat "/proc/$_db_pid/comm" 2>/dev/null)" == "dropbear" ]]; then
+            kill -"$_db_sig" "$_db_pid" 2>/dev/null || true
+        fi
+    done
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        _db_listen="$(ss -tln '( sport = :109 or sport = :143 )' \
+            2>/dev/null || true)"
+        case "$_db_listen" in *LISTEN*) sleep 0.5 ;; *) break ;; esac
+    done
+done
+systemctl reset-failed dropbear >/dev/null 2>&1 || true
 systemctl enable --now dropbear
 systemctl restart dropbear
 
