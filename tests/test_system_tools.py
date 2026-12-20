@@ -105,8 +105,8 @@ PORTS = [
      "mark": "not checked"},
 ]
 SYSTEM_INFO = {
-    "edition": "vps-autoscript",
-    "installed": {"edition": "vps-autoscript", "version": "1.0.0",
+    "edition": manage.EDITION,
+    "installed": {"edition": manage.EDITION, "version": "1.0.0",
                   "installer_sha256": "a" * 64,
                   "installed_at": "2026-01-01T00:00:00Z",
                   "known": True, "note": ""},
@@ -338,22 +338,21 @@ class JobRunner(Base):
                 pass
 
     def test_update_two_step_same_file_and_bot_restart(self):
-        # A fake manifest and installer, never main: the update check
-        # resolves a released version to its exact commit, verifies the
-        # hash, and RUN installs that same file after a backup.
+        # The fake manifest resolves a released version to its exact commit.
+        # The update verifies the hash, then RUN installs it after a backup.
         def installer(version):
-            return (f"#!/bin/bash\n# vps-autoscript\n"
-                    f'SCRIPT_EDITION="vps-autoscript"\n'
+            return (f"#!/bin/bash\n# {manage.EDITION}\n"
+                    f'SCRIPT_EDITION="{manage.EDITION}"\n'
                     f'SCRIPT_VERSION="{version}"\n').encode() \
                 + b"# padding\n" * 200
         old, script = installer("1.0.0"), installer("1.1.0")
         pathlib.Path(manage.VERSION_FILE).write_text(json.dumps(
-            {"edition": "vps-autoscript", "version": "1.0.0",
+            {"edition": manage.EDITION, "version": "1.0.0",
              "installer_sha256": hashlib.sha256(old).hexdigest(),
              "installed_at": "2026-01-01T00:00:00Z"}))
         self.addCleanup(lambda: pathlib.Path(
             manage.VERSION_FILE).unlink(missing_ok=True))
-        manifest = {"edition": "vps-autoscript", "versions": [
+        manifest = {"edition": manage.EDITION, "versions": [
             {"version": "1.0.0", "commit": "a" * 40,
              "installer_sha256": hashlib.sha256(old).hexdigest(),
              "released": "2026-01-01", "state_version": 2},
@@ -490,7 +489,7 @@ class TelegramPanel(Base):
         bot.call = lambda method, payload=None, timeout=30: \
             calls.append(method) or {}
         bot.handle_update({"message": {"from": {"id": 9},
-                                       "chat": {"id": 1},
+                                       "chat": {"id": 1, "type": "private"},
                                        "text": "/menu"}}, {7})
         self.assertEqual(calls, [])
         flow = self.panel._system_flow("cloudflare-dns", "token",
@@ -500,7 +499,7 @@ class TelegramPanel(Base):
                 manage, "cloudflare_dns",
                 return_value={"message": "updated"}) as cf:
             bot.handle_update({"message": {"from": {"id": 7},
-                                           "chat": {"id": 1},
+                                           "chat": {"id": 1, "type": "private"},
                                            "message_id": 5,
                                            "text": "SECRET-TOKEN"}}, {7})
             for _ in range(100):
@@ -756,7 +755,7 @@ class TelegramGrouped(Base):
         text = self.panel.system_info_screen()[0]
         self.assertNotIn("<pre>", text)
         for piece in ("<b>🖥 Server</b>", "<code>example.com</code>",
-                      "VPS-AUTOSCRIPT [ v1.0.0 ] · vps-autoscript",
+                      f"VPS-AUTOSCRIPT [ v1.0.0 ] · {manage.EDITION}",
                       "Ubuntu 24.04.5 LTS",
                       "<b>CPU:</b> AMD EPYC ×2", "<b>🧠 Resources</b>",
                       "<b>👥 Accounts</b>", "<b>🌐 Network</b>",

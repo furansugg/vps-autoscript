@@ -53,7 +53,7 @@ COMMITS = {"1.0.0": "a" * 40, "1.1.0": "b" * 40, "1.2.0": "c" * 40,
            "1.9.0": "d" * 40, "1.10.0": "e" * 40}
 
 
-def installer(version, edition="vps-autoscript"):
+def installer(version, edition=manage.EDITION):
     return (f"#!/bin/bash\n# {edition} installer\n"
             f'SCRIPT_EDITION="{edition}"\n'
             f'SCRIPT_VERSION="{version}"\n').encode() \
@@ -73,7 +73,7 @@ def release(version, **kw):
 
 
 def manifest(*versions, **kw):
-    return {"edition": kw.get("edition", "vps-autoscript"),
+    return {"edition": kw.get("edition", manage.EDITION),
             "versions": [v if isinstance(v, dict) else release(v)
                          for v in versions]}
 
@@ -121,7 +121,7 @@ class Base(unittest.TestCase):
     def marker(self, version="1.0.0", digest="release", **kw):
         if digest == "release":
             digest = hashlib.sha256(SCRIPTS[version]).hexdigest()
-        data = {"edition": "vps-autoscript", "version": version,
+        data = {"edition": manage.EDITION, "version": version,
                 "installer_sha256": digest,
                 "installed_at": "2026-01-01T00:00:00Z"}
         data.update(kw)
@@ -179,7 +179,7 @@ class MarkerAndSemver(Base):
             self.assertEqual(manage.main(["version"]), 0)
         self.assertIn("© TECHCLIN · VPS-AUTOSCRIPT [ v1.0.0 ]",
                       out.getvalue())
-        self.assertIn("edition: vps-autoscript", out.getvalue())
+        self.assertIn(f"edition: {manage.EDITION}\n", out.getvalue())
 
     def test_version_in_banner_and_system_information(self):
         self.marker()
@@ -187,14 +187,14 @@ class MarkerAndSemver(Base):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             manage.system_info(dict(STATE))
-        self.assertIn("script:  VPS-AUTOSCRIPT [ v1.0.0 ]  (vps-autoscript)",
+        self.assertIn(f"script:  VPS-AUTOSCRIPT [ v1.0.0 ]  ({manage.EDITION})",
                       out.getvalue())
 
 
 class Manifest(Base):
     def test_valid_sorted_numerically_extra_fields_ignored(self):
         got = manage.validate_versions_manifest(
-            {"edition": "vps-autoscript", "future": 1, "versions": [
+            {"edition": manage.EDITION, "future": 1, "versions": [
                 dict(release("1.10.0"), future="x"), release("1.9.0")]})
         self.assertEqual([v["version"] for v in got["versions"]],
                          ["1.9.0", "1.10.0"])
@@ -206,9 +206,9 @@ class Manifest(Base):
         good = release("1.0.0")
         cases = [
             [], {"edition": "unified-vps-panel", "versions": []},
-            {"edition": "vps-autoscript"},
-            {"edition": "vps-autoscript", "versions": {}},
-            {"edition": "vps-autoscript", "versions": ["x"]},
+            {"edition": manage.EDITION},
+            {"edition": manage.EDITION, "versions": {}},
+            {"edition": manage.EDITION, "versions": ["x"]},
             manifest(dict(good, version="v1.0.0")),
             manifest(dict(good, version="1.0")),
             manifest(good, dict(release("1.1.0"), version="1.0.0")),
@@ -229,11 +229,11 @@ class Manifest(Base):
             with self.assertRaises(manage.ManageError, msg=repr(case)[:80]):
                 manage.validate_versions_manifest(case)
 
-    def test_repo_manifest_is_valid(self):
+    def test_repo_manifest_is_valid_and_unreleased(self):
         body = json.loads((ROOT / "versions.json").read_text())
         clean = manage.validate_versions_manifest(body)
-        self.assertEqual(clean["edition"], "vps-autoscript")
-        self.assertIn("1.0.0", [e["version"] for e in clean["versions"]])
+        self.assertEqual(clean["edition"], "vps-autoscript-hardening")
+        self.assertEqual(clean["versions"], [])
 
     def test_fetch_network_and_json_errors_are_plain(self):
         with mock.patch.object(
@@ -253,7 +253,9 @@ class Manifest(Base):
                 fake_urlopen(manifest("1.0.0"), seen=seen)):
             self.assertEqual(manage.fetch_versions()["versions"][0]
                              ["version"], "1.0.0")
-        self.assertTrue(seen[0].endswith("/main/versions.json"))
+        self.assertEqual(seen, [
+            "https://raw.githubusercontent.com/furansugg/vps-autoscript/"
+            "hardening/versions.json"])
 
 
 class States(Base):
@@ -330,6 +332,24 @@ class DownloadAndRun(Base):
                 version, action, dict(STATE),
                 body or manifest("1.0.0", "1.1.0", "1.2.0"))
 
+    def test_download_rejects_upstream_manifest(self):
+        upstream = manifest({
+            "version": "1.0.8",
+            "commit": "58129afd8a3cbc9240512232d0fe9a486817a9e0",
+            "installer_sha256":
+                "27cc1fb51e1d35710c06718085e5a5b1149ccfc2b177f8bb85fc675043cdc67d",
+            "released": "2026-12-18", "state_version": 2,
+        }, edition="vps-autoscript")
+        seen = []
+        with mock.patch.object(manage.urllib.request, "urlopen",
+                               fake_urlopen(upstream, seen=seen)):
+            with self.assertRaisesRegex(
+                    manage.ManageError,
+                    "manifest is for vps-autoscript, "
+                    "not vps-autoscript-hardening"):
+                manage.download_release("1.0.8", "update", dict(STATE))
+        self.assertEqual(seen, [manage.VERSIONS_URL])
+
     def test_action_semantics_and_client_names_only_a_version(self):
         self.marker("1.1.0")
         cases = [("1.1.0", "update"),      # not the latest
@@ -397,7 +417,7 @@ class DownloadAndRun(Base):
         sidecar = json.loads(pathlib.Path(info["metadata_path"]).read_text())
         self.assertEqual(sidecar, {
             "version": "1.2.0", "commit": COMMITS["1.2.0"],
-            "action": "update", "edition": "vps-autoscript",
+            "action": "update", "edition": manage.EDITION,
             "url": f"{manage.REPO_RAW_BASE}/{COMMITS['1.2.0']}/install.sh"})
         self.assertEqual(os.stat(info["path"]).st_mode & 0o777, 0o700)
         self.assertEqual(os.stat(info["metadata_path"]).st_mode & 0o777,
@@ -478,7 +498,7 @@ class DownloadAndRun(Base):
         self.assertEqual(manage.installed_version()["version"], "1.0.0")
         self.assertEqual(envs, [COMMITS["1.1.0"], COMMITS["1.0.0"]])
         self.assertEqual(len(backups), 2)
-        self.assertTrue(all("/main/install.sh" not in url for url in seen))
+        self.assertNotIn(f"{manage.REPO_RAW}/install.sh", seen)
 
 
 class CliAndTerminal(Base):
@@ -676,7 +696,7 @@ class Telegram(Base):
             calls.append(method) or {}
         bot.handle_update({"callback_query": {
             "id": "1", "from": {"id": 9},
-            "message": {"chat": {"id": 1}, "message_id": 2},
+            "message": {"chat": {"id": 1, "type": "private"}, "message_id": 2},
             "data": "st|update-script|check"}}, {7})
         self.assertEqual(calls, [])
 
@@ -689,7 +709,7 @@ class InstallerMarker(Base):
         function = re.search(r"(?ms)^write_version_marker\(\) \{.*?^\}\n",
                              source).group(0)
         return ("set -Eeuo pipefail\n"
-                'SCRIPT_EDITION="vps-autoscript"\n'
+                f'SCRIPT_EDITION="{manage.EDITION}"\n'
                 'SCRIPT_VERSION="1.0.0"\n'
                 f'STATE_DIR="{state_dir}"\n'
                 + detection + function + "write_version_marker\n")
@@ -701,7 +721,7 @@ class InstallerMarker(Base):
             script.write_text(self.snippet(state))
             subprocess.run(["bash", str(script)], check=True)
             got = json.loads((state / "version.json").read_text())
-            self.assertEqual(got["edition"], "vps-autoscript")
+            self.assertEqual(got["edition"], manage.EDITION)
             self.assertEqual(got["version"], "1.0.0")
             self.assertEqual(got["installer_sha256"],
                              hashlib.sha256(script.read_bytes()).hexdigest())
@@ -721,9 +741,9 @@ class InstallerMarker(Base):
     def test_marker_only_after_verification_and_version_once(self):
         source = (ROOT / "install.sh").read_text()
         self.assertEqual(re.findall(r'(?m)^SCRIPT_VERSION="([^"]+)"$',
-                                    source), ["1.0.8"])
+                                    source), ["2.0.0"])
         self.assertEqual(re.findall(r'(?m)^SCRIPT_EDITION="([^"]+)"$',
-                                    source), ["vps-autoscript"])
+                                    source), ["vps-autoscript-hardening"])
         failed = source.index("verification failed above")
         calls = [m.start() for m in
                  re.finditer(r"(?m)^write_version_marker$", source)]

@@ -10,7 +10,7 @@ UDP ASSOCIATE, private destinations refused so a SOCKS login can
 never be turned into a route to loopback backends, and a connect log
 in the shape manage.py's session/IP-limit parser already reads.
 
-Usage: socks5_proxy.py [port]   (default 1080, all interfaces)
+Usage: socks5_proxy.py [port]   (default 1080, loopback only)
 Log:   $SOCKS_LOG or /var/log/vps-autoscript/danted.log
 """
 import ctypes
@@ -339,10 +339,10 @@ def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 1080
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server.bind(("0.0.0.0", port))
+    server.bind(("127.0.0.1", port))
     server.listen(256)
-    print("socks5 listening on 0.0.0.0:%d" % port, flush=True)
-    log("socks5 server started on port %d" % port)
+    print("socks5 listening on 127.0.0.1:%d" % port, flush=True)
+    log("socks5 server started on loopback:%d" % port)
     while True:
         client, src = server.accept()
         threading.Thread(target=handle, args=(client, src),

@@ -1,4 +1,4 @@
-"""v1.0.3: all ports open by default, and the persistent Ports menu.
+"""Script ports only by default, and the persistent Ports menu.
 
 UFW is mocked and recorded; nothing here runs UFW, iptables, an
 installer or a service. One fake below simulates the skip-existing
@@ -98,21 +98,23 @@ class Base(unittest.TestCase):
 
 
 class Backend(Base):
-    def test_missing_is_open_and_apply_writes_and_opens(self):
+    def test_missing_state_applies_and_saves_script_ports_only(self):
         self.assertEqual(manage.ports_settings(),
-                         {"mode": "open", "specific": {}})
+                         {"mode": "closed", "specific": {}})
         self.assertFalse(self.state_path.exists())
         settings = manage.apply_ports_settings()
-        self.assertEqual(settings, {"mode": "open", "specific": {}})
+        self.assertEqual(settings, {"mode": "closed", "specific": {}})
         self.assertEqual(json.loads(self.state_path.read_text()), settings)
-        allow = self.index(("default", "allow", "incoming"))
+        deny = self.index(("default", "deny", "incoming"))
         self.assertIn(("default", "allow", "outgoing"), self.calls)
-        self.assertNotIn(("default", "deny", "incoming"), self.calls)
-        # The old per-port allows go only after allow is live.
+        self.assertNotIn(("default", "allow", "incoming"), self.calls)
+        self.assertCountEqual(
+            [call[3] for call in self.calls
+             if call[:3] == ("prepend", "allow", "in")],
+            self.script_specs())
         for spec in self.script_specs():
-            self.assertGreater(
-                self.index(("--force", "delete", "allow", "in", spec)),
-                allow, spec)
+            self.assertLess(self.index(("prepend", "allow", "in", spec)),
+                            deny, spec)
         self.assertNotIn("reset", [a for call in self.calls for a in call])
 
     def test_close_all_allows_script_first_then_denies(self):
@@ -201,15 +203,21 @@ class Backend(Base):
         self.assertIn(("prepend", "deny", "in", "4000/tcp"), self.calls)
         self.assertIn(("prepend", "deny", "in", "4000/udp"), self.calls)
 
-    def test_apply_preserves_a_closed_choice_exactly(self):
-        self.save("closed", {"3000": "open", "4000": "closed"})
-        before = self.state_path.read_bytes()
-        settings = manage.apply_ports_settings()
-        self.assertEqual(settings["mode"], "closed")
-        self.assertEqual(self.state_path.read_bytes(), before)
-        self.assertNotIn(("default", "allow", "incoming"), self.calls)
-        self.assertIn(("prepend", "allow", "in", "3000/udp"), self.calls)
-        self.assertIn(("prepend", "deny", "in", "4000/tcp"), self.calls)
+    def test_apply_preserves_the_saved_choice_exactly(self):
+        for mode, policy in (("closed", "deny"), ("open", "allow")):
+            with self.subTest(mode=mode):
+                self.calls.clear()
+                self.save(mode, {"3000": "open", "4000": "closed"})
+                before = self.state_path.read_bytes()
+                settings = manage.apply_ports_settings()
+                self.assertEqual(settings, json.loads(before))
+                self.assertEqual(self.state_path.read_bytes(), before)
+                self.assertEqual(
+                    [call for call in self.calls
+                     if call[0] == "default" and call[-1] == "incoming"],
+                    [("default", policy, "incoming")])
+                self.assertIn(("prepend", "allow", "in", "3000/udp"), self.calls)
+                self.assertIn(("prepend", "deny", "in", "4000/tcp"), self.calls)
 
     def test_invalid_state_is_a_clear_error_never_a_reset(self):
         for text in ("not json", "", "[]",
@@ -260,7 +268,7 @@ class Backend(Base):
         # A live firewall whose defaults file changed is reloaded; an
         # inactive one is enabled only with every rule already stored.
         self.assertLess(self.index(("reload",)),
-                        self.index(("default", "allow", "incoming")))
+                        self.index(("default", "deny", "incoming")))
         self.calls.clear()
         self.ufw_active = False
         self.save("closed")
@@ -476,7 +484,7 @@ class InstallerAndGuards(unittest.TestCase):
         apply_at = INSTALL.index('"$LIB_DIR/manage.py" ports apply')
         self.assertLess(fetch, apply_at)
         self.assertIn('step "Configuring UFW ports (TCP + UDP; '
-                      'all open by default)"', INSTALL)
+                      'script ports only by default)"', INSTALL)
         self.assertLess(INSTALL.index("Configuring UFW ports"), apply_at)
         self.assertIn('check_cmd "UFW ports setting applied (TCP + UDP)"',
                       INSTALL)
@@ -495,6 +503,10 @@ class InstallerAndGuards(unittest.TestCase):
         self.assertEqual(listed("PUBLIC_UDP"), manage.SCRIPT_PUBLIC_UDP)
         self.assertIn(22, manage.SCRIPT_PUBLIC_TCP)
         self.assertIn(53, manage.SCRIPT_PUBLIC_UDP)
+        self.assertIn(8388, manage.SCRIPT_PUBLIC_TCP)
+        self.assertIn(8388, manage.SCRIPT_PUBLIC_UDP)
+        public = set(manage.SCRIPT_PUBLIC_TCP) | set(manage.SCRIPT_PUBLIC_UDP)
+        self.assertEqual(public & {1080, 10020, 10021, 10080, 10081}, set())
 
     def test_no_script_rule_blocks_ordinary_outgoing(self):
         self.assertNotIn('"OUTPUT"', MANAGE)
@@ -657,13 +669,13 @@ class Panels(Base):
 class ListenerBinds(unittest.TestCase):
     def test_internal_services_are_loopback_bound(self):
         for text in ("listen 127.0.0.1:10080 default_server;",
+                     "listen 127.0.0.1:10081 default_server;",
                      "listen 127.0.0.1:10008",
                      "Environment=WS_LISTEN_HOST=127.0.0.1",
                      "Environment=PAYLOAD_LISTEN_HOST=127.0.0.1",
                      'server.bind(("127.0.0.1", port))',  # udpgw
-                     "management 127.0.0.1 $mgmt",
                      "dnstt-server -udp 127.0.0.1:10053",
-                     "10012 10014 10015 10016 10020 10021 10080 10085"):
+                     "10012 10014 10015 10016 10080 10081 10085"):
             self.assertIn(text, INSTALL)
         for text in ('"tag": "api", "listen": "127.0.0.1", "port": 10085',
                      'f"{proto}-ws", "127.0.0.1"',
@@ -673,8 +685,7 @@ class ListenerBinds(unittest.TestCase):
 
     def test_intended_public_services_unchanged(self):
         for text in ("bind :80", "bind :443 ssl", "accept = 445",
-                     "accept = 777", "internal: 0.0.0.0 port = 1080",
-                     "port 1194"):
+                     "accept = 777", "port 1194"):
             self.assertIn(text, INSTALL)
         self.assertIn('"listen: :443"', MANAGE)
         self.assertIn('"shadowsocks-direct", None, 8388', MANAGE)
@@ -684,28 +695,62 @@ class ListenerBinds(unittest.TestCase):
             self.assertIn('"VPS_AUTOSCRIPT_PANEL_BIND", "0.0.0.0"', source)
             self.assertIn("is loopback only", source)  # plain HTTP mode
 
+    def test_both_socks5_listeners_are_loopback_only(self):
+        self.assertEqual(re.findall(r"(?m)^internal: (.*)$", INSTALL),
+                         ["127.0.0.1 port = 1080"])
+        self.assertIn("ExecStart=/usr/bin/python3 $LIB_DIR/socks5_proxy.py 1080",
+                      INSTALL)
+        socks = load("socks_ports_under_test", "socks5_proxy.py")
+        with mock.patch.object(socks.sys, "argv", ["socks5_proxy.py", "1080"]), \
+                mock.patch.object(socks.socket, "socket") as factory:
+            server = factory.return_value
+            server.listen.side_effect = OSError("stop after binding")
+            with self.assertRaisesRegex(OSError, "stop after binding"):
+                socks.main()
+        server.bind.assert_called_once_with(("127.0.0.1", 1080))
+
+    def test_openvpn_management_uses_root_only_unix_sockets(self):
+        self.assertIn('local runtime_dir="vps-autoscript-openvpn-server-$1"',
+                      INSTALL)
+        self.assertIn("RuntimeDirectory=$runtime_dir\nRuntimeDirectoryMode=0700",
+                      INSTALL)
+        self.assertEqual(re.findall(r"(?m)^management (.*)$", INSTALL),
+                         ["/run/$runtime_dir/management.sock unix"])
+        self.assertIn("\nmanagement-client-user root\n", INSTALL)
+        for proto in ("tcp", "udp"):
+            with self.subTest(proto=proto), \
+                    mock.patch.object(manage.socket, "socket") as factory:
+                connection = factory.return_value.__enter__.return_value
+                connection.recv.side_effect = [b">INFO\n", b"SUCCESS\n"]
+                client = {"proto": proto, "client_id": 42}
+                self.assertTrue(manage._openvpn_kill(client))
+                factory.assert_called_once_with(manage.socket.AF_UNIX,
+                                                manage.socket.SOCK_STREAM)
+                connection.connect.assert_called_once_with(
+                    f"/run/vps-autoscript-openvpn-server-{proto}/management.sock")
+
 
 class Release(unittest.TestCase):
     def test_version_changelog_readme_and_manifest(self):
         self.assertEqual(
             re.findall(r'(?m)^SCRIPT_VERSION="([^"]+)"$', INSTALL),
-            ["1.0.8"])
+            ["2.0.0"])
         manifest = json.loads((ROOT / "versions.json").read_text())
-        self.assertIn([v["version"] for v in manifest["versions"]],
-                      (["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.0.6", "1.0.7"],
-                       ["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.0.6", "1.0.7", "1.0.8"]))
+        self.assertEqual(manifest["edition"], "vps-autoscript-hardening")
+        self.assertEqual(manifest["versions"], [])
+        self.assertEqual(re.findall(r'(?m)^SCRIPT_EDITION="([^"]+)"$', INSTALL),
+                         [manifest["edition"]])
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        self.assertRegex(changelog, r"(?m)^## v?1\.0\.3$")
-        self.assertIn("All ports are open by default, TCP and UDP",
+        self.assertRegex(changelog, r"(?m)^## v?2\.0\.0\b")
+        self.assertIn("Deny incoming traffic outside the script ports by default",
                       changelog)
-        self.assertIn("Ports menu", changelog)
-        self.assertIn("outgoing always stays open", changelog)
         self.assertIn("loopback", changelog)
-        readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        self.assertIn("all ports are open by default", readme.lower())
-        self.assertIn("TCP and UDP", readme)
+        readme = " ".join((ROOT / "README.md").read_text(encoding="utf-8").split())
+        self.assertIn("Fresh installs allow script ports only, with a default "
+                      "deny on other incoming traffic", readme)
         self.assertIn("3. Ports", readme)
-        self.assertIn("outgoing always stays open", readme)
+        self.assertIn("Outgoing traffic and routing for OpenVPN "
+                      "are not isolated by the incoming policy", readme)
 
     def test_global_strings_in_all_14_languages(self):
         if "MSG_en[configuring_ufw]" not in INSTALL:

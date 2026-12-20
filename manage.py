@@ -15,13 +15,13 @@ Layout this file expects (created by install.sh):
            routed with PROXY protocol v2 to the loopback Xray WebSocket
            inbounds (/vmess 10001, /vless 10002, /trojan 10003, /ss
            10004) and the SSH/OpenVPN WebSocket proxies (/ssh-ws 10015,
-           /ovpn-ws 10012); ACME and the tokenised downloads go to nginx
-           on 127.0.0.1:10080, and every other payload, however malformed
-           or pipelined, goes to the SSH payload proxy on 10016, which
+           /ovpn-ws 10012). Xray WS and downloads only route over TLS.
+           nginx serves ACME on 127.0.0.1:10080 and profiles on 10081.
+           Other payloads go to the SSH payload proxy on 10016, which
            answers one 101 to an app that waits, no response at
            all to an app that pipelines its SSH banner, and bridges
            Dropbear (143) either way.
-  nginx    gRPC on 443/80 behind HAProxy (loopback h2c 10008, by HTTP/2
+  nginx    gRPC on 443 behind HAProxy (loopback h2c 10008, by HTTP/2
            preface) and over TLS on 2053 (/vmess-grpc 10005, /vless-grpc
            10006, /trojan-grpc 10007), ACME webroot and client downloads.
   Xray     the inbounds above, Shadowsocks direct on 8388 (TCP/UDP), and
@@ -86,7 +86,8 @@ TEST_MODE = os.environ.get("VPS_AUTOSCRIPT_TEST") == "1"
 ETC_DIR = os.environ.get("VPS_AUTOSCRIPT_ETC_DIR", "/etc/vps-autoscript")
 STATE_PATH = os.environ.get("VPS_AUTOSCRIPT_STATE", f"{ETC_DIR}/state.json")
 XRAY_CONFIG = os.environ.get("VPS_AUTOSCRIPT_XRAY_CONFIG",
-                             "/usr/local/etc/xray/config.json")
+                              "/usr/local/etc/xray/config.json")
+XRAY_CONFIG_GROUP = "vps-xray-config"
 XRAY_BIN = os.environ.get("VPS_AUTOSCRIPT_XRAY_BIN", "/usr/local/bin/xray")
 XRAY_API = os.environ.get("VPS_AUTOSCRIPT_XRAY_API", "127.0.0.1:10085")
 ACCESS_LOG = os.environ.get("VPS_AUTOSCRIPT_XRAY_ACCESS_LOG",
@@ -107,14 +108,17 @@ DANTE_LOG = os.environ.get("VPS_AUTOSCRIPT_DANTE_LOG",
 OPENVPN_PENDING = os.environ.get(
     "VPS_AUTOSCRIPT_OPENVPN_PENDING",
     "/run/vps-autoscript/openvpn-pending.json")
-OPENVPN_MGMT = {"tcp": 10020, "udp": 10021}
+OPENVPN_MGMT = {
+    proto: f"/run/vps-autoscript-openvpn-server-{proto}/management.sock"
+    for proto in ("tcp", "udp")
+}
 SLOWDNS_SETUP = os.environ.get(
     "VPS_AUTOSCRIPT_SLOWDNS_SETUP",
     "/usr/local/lib/vps-autoscript/slowdns-setup.sh")
 # The release version itself lives only in install.sh (SCRIPT_VERSION);
 # this file reads the marker a verified install wrote, so the two can
 # never disagree about what is actually on the box.
-EDITION = "vps-autoscript"
+EDITION = "vps-autoscript-hardening"
 # Display branding only. EDITION above stays the internal id in the
 # version marker, manifest, state and update/rollback checks; these
 # are what people see, shared by the terminal and Telegram (which
@@ -127,10 +131,10 @@ VERSION_FILE = os.environ.get("VPS_AUTOSCRIPT_VERSION_FILE",
                               f"{ETC_DIR}/version.json")
 REPO_RAW_BASE = os.environ.get(
     "VPS_AUTOSCRIPT_RAW_BASE",
-    "https://raw.githubusercontent.com/techclin/vps-autoscript").rstrip("/")
+    "https://raw.githubusercontent.com/furansugg/vps-autoscript").rstrip("/")
 VERSIONS_URL = os.environ.get("VPS_AUTOSCRIPT_VERSIONS_URL",
-                              f"{REPO_RAW_BASE}/main/versions.json")
-REPO_RAW = os.environ.get("VPS_AUTOSCRIPT_RAW", f"{REPO_RAW_BASE}/main")
+                              f"{REPO_RAW_BASE}/hardening/versions.json")
+REPO_RAW = os.environ.get("VPS_AUTOSCRIPT_RAW", f"{REPO_RAW_BASE}/hardening")
 OPENVPN_STATUS_LOGS = os.environ.get(
     "VPS_AUTOSCRIPT_OPENVPN_STATUS",
     "/var/log/openvpn-tcp-status.log,/var/log/openvpn-udp-status.log").split(",")
@@ -300,7 +304,7 @@ OPTIONAL_SERVICES = ["stunnel4", "stunnel", "vps-autoscript-stunnel",
                      "vps-autoscript-backup.timer",
                      "vps-autoscript-autobackup.timer", "iodine",
                      "vps-autoscript-slowdns", "udp-custom", DNSTT_UNIT]
-EXPECTED_TCP_PORTS = [22, 80, 109, 143, 443, 445, 777, 1080, 1194, 2053, 2087,
+EXPECTED_TCP_PORTS = [22, 80, 109, 143, 443, 445, 777, 1194, 2053, 2087,
                       2096, 2222, 2223, 8080, 8388, 8443, 8880]
 NAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{1,30}$")
 DOMAIN_RE = re.compile(
@@ -313,8 +317,7 @@ GB = 1024 ** 3  # quotas are sold in "GB"; count 1 GB as 1024 MiB, openly
 
 
 # --- Dropbear version menu -------------------------------------------------
-# Default is 2019.78 (Clinton: more stable in his tests); the
-# distro package stays selectable as "latest" in the menu, and an
+# Default to the distro package ("latest" in the menu), and an
 # explicit saved choice is never overridden. Picking a release downloads
 # its tarball from the Dropbear site, checks the pinned SHA-256 below
 # (from upstream's signed SHA256SUM.asc), builds it on this box, caches
@@ -348,7 +351,7 @@ DROPBEAR_VERSIONS = tuple(v for v, _sha in DROPBEAR_RELEASES)
 # Menu grouping (Clinton: "list everything grouped"): Latest (system)
 # first, then every older release, then every newer one. The split is
 # fixed so all panels/editions list identically on every OS.
-DROPBEAR_DEFAULT_CHOICE = "2019.78"
+DROPBEAR_DEFAULT_CHOICE = "latest"
 DROPBEAR_OLDER_VERSIONS = tuple(
     v for v in DROPBEAR_VERSIONS if v <= "2020.81")
 DROPBEAR_NEWER_VERSIONS = tuple(
@@ -379,9 +382,7 @@ DROPBEAR_OLD_WARNING = (
     "Old Dropbear versions miss later security fixes. Very old "
     "versions (2018 and earlier) are unsafe and some apps may not "
     "connect at all. 2019.78 has no ed25519 host key, so apps may "
-    "ask to accept a new host key once. 2019.78 is the default "
-    "because it is more stable in our tests, but Latest (system) "
-    "is safer.")
+    "ask to accept a new host key once. Latest (system) is the default.")
 try:
     _db_t = t  # Global edition: the i18n catalogue lookup
 except NameError:
@@ -449,8 +450,11 @@ def _dropbear_dropin_choice(path):
 
 def dropbear_choice():
     """Explicit saved choice, else a drop-in already on the box (the
-    manual 2019.78 override included), else the 2019.78 default.
+    manual 2019.78 override included), else the distro package.
     An explicit Latest/other choice is preserved on update/rerun."""
+    if _dropbear_fallback_from() == "2019.78":
+        # Old installers retried 2019.78 after an automatic fallback.
+        return DROPBEAR_DEFAULT_CHOICE
     return (_dropbear_saved_choice()
             or _dropbear_dropin_choice(DROPBEAR_DROPIN)
             or _dropbear_dropin_choice(DROPBEAR_LEGACY_DROPIN)
@@ -538,7 +542,7 @@ def _ensure_archived_debian_sources(
     out): rewriting *.debian.org hosts never touches it, the security
     suite is missing entirely, and libc6-dev then lags the installed
     libc6 (2.31-13+deb11u11 vs u14), so build-essential is
-    uninstallable and the Dropbear 2019.78 default build falls back
+    uninstallable and a legacy Dropbear build falls back
     to the distro version. Add any archive suite still missing --
     main, updates and security -- in our own sources file, whatever
     mirror the provider shipped. Said out loud, any previous file
@@ -792,7 +796,7 @@ def _dropbear_defaults():
     port = values.get("DROPBEAR_PORT") or "109"
     window = values.get("DROPBEAR_RECEIVE_WINDOW") or "524288"
     extra = values.get("DROPBEAR_EXTRA_ARGS") or (
-        f"-p 143 -w -T 5 -K 60 -b {ETC_DIR}/banner.txt")
+        f"-p 143 -w -k -T 5 -K 60 -b {ETC_DIR}/banner.txt")
     return port, window, extra
 
 
@@ -1007,7 +1011,7 @@ def dropbear_switch(choice, restart=True):
 
 
 def dropbear_apply(restart=True):
-    """Apply the explicit choice, else the 2019.78 default, with a
+    """Apply the explicit choice, else the distro package, with a
     fallback chain: chosen/default first, then the next version up
     (2019.78 -> 2020.81), then Latest (system) last. The installer
     calls this on every rerun; an explicit choice is tried first and
@@ -1015,13 +1019,6 @@ def dropbear_apply(restart=True):
     fallback_from in the state, and the menu shows the actual
     version running. The install never breaks on Dropbear."""
     choice = dropbear_choice()
-    # A fallback result is not an explicit choice (an explicit
-    # switch clears fallback_from): retry the default on every
-    # install, or one missing build dep permanently demotes the
-    # box to Latest even after the dep is fixed.
-    if (_dropbear_fallback_from() == DROPBEAR_DEFAULT_CHOICE
-            and choice != DROPBEAR_DEFAULT_CHOICE):
-        choice = DROPBEAR_DEFAULT_CHOICE
     chain = _dropbear_fallback_chain(choice)
     last_error = None
     for attempt in chain:
@@ -1084,10 +1081,9 @@ def _dropbear_version_menu(state):
                 p1=status["choice"])))
         print(_dim(_db_t(DROPBEAR_OLD_WARNING)))
         groups = dropbear_groups()
-        actions = ["latest", DROPBEAR_DEFAULT_CHOICE, "older", "newer"]
+        actions = ["latest", "older", "newer"]
         labels = [
-            _head(_db_t("Latest (system)")),
-            f"{DROPBEAR_DEFAULT_CHOICE} · {_db_t('default')}",
+            _head(_db_t("Latest (system)")) + f" · {_db_t('default')}",
             f"{_db_t(groups[0][0])} ›",
             f"{_db_t(groups[1][0])} ›",
         ]
@@ -1294,7 +1290,7 @@ def normalize_kind(kind):
 
 
 def check_name(name):
-    if not NAME_RE.match(name or ""):
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
         die("name must be lowercase letters, digits, - or _ (2-31 chars)")
     return name
 
@@ -1805,7 +1801,8 @@ def _vnstat_totals():
 _STATUS_GROUPS = [
     ("HAProxy", ("haproxy",), (),
      tuple(("tcp", n) for n in (80, 443, 2087, 2096, 8080, 8443, 8880)), ()),
-    ("nginx", ("nginx",), (), (("tcp", 2053), ("tcp", 10008), ("tcp", 10080)), ()),
+    ("nginx", ("nginx",), (),
+     tuple(("tcp", port) for port in (2053, 10008, 10080, 10081)), ()),
     ("Xray", ("xray",), (),
      tuple(("tcp", n) for n in (8388, 10001, 10002, 10003, 10004, 10005,
                                 10006, 10007, 10085)) + (("udp", 8388),), ()),
@@ -2302,7 +2299,7 @@ def xray_config(state):
              "wsSettings": {"path": spec["path"],
                             "acceptProxyProtocol": True}}))
         if spec["grpc_port"]:
-            # nginx grpc_passes here (2053 TLS, and 443/80 via the
+            # nginx grpc_passes here (2053 TLS, and 443 via the
             # loopback h2c server); no PROXY protocol on this leg.
             # nginx overwrites X-Forwarded-For with the real client
             # ($remote_addr, or HAProxy's PROXY v2 address), so
@@ -2428,11 +2425,15 @@ def render_xray(state, restart=True):
             if result.returncode != 0:
                 die("xray rejected the rendered config, keeping the old one:\n"
                     + (result.stdout + result.stderr).strip())
-        # 0644, as in v1: the official unit runs unprivileged and must be able
-        # to read it. The accounts in it are the reason the box should have
-        # no other local users.
+        # Only the daemon's supplementary group needs the account secrets.
+        if not TEST_MODE:
+            try:
+                group_id = grp.getgrnam(XRAY_CONFIG_GROUP).gr_gid
+            except KeyError:
+                die("Xray configuration group is missing; rerun the installer")
+            os.chown(tmp, 0, group_id)
         _ensure_log_dir()  # -test may have created the log as root
-        os.chmod(tmp, 0o644)
+        os.chmod(tmp, 0o640)
         os.replace(tmp, XRAY_CONFIG)
     except BaseException:
         if os.path.exists(tmp):
@@ -2458,10 +2459,8 @@ def render_xray(state, restart=True):
 # are re-read on each handshake). Its stats API counts devices, not IP
 # addresses, and traffic that arrived through the UDP 53 multiplexer
 # reaches it from loopback, so a per-account limit here can only ever be
-# a device limit. sniGuard is disabled on the owner's explicit
-# instruction: any SNI is accepted, every client link carries insecure=1
-# and no certificate pin, which means clients do not verify the server
-# certificate at all.
+# a device limit. Clients use the configured domain and its verified TLS
+# certificate.
 #
 # No quic/bandwidth/congestion tuning is written, on purpose: the
 # pinned v2.14.1 defaults (8 MB stream / 20 MB connection receive
@@ -2506,7 +2505,6 @@ def render_hysteria(state, restart=True):
         "tls:",
         f"  cert: {json.dumps(f'{TLS_DIR}/fullchain.pem')}",
         f"  key: {json.dumps(f'{TLS_DIR}/privkey.pem')}",
-        "  sniGuard: disable",
         "auth:",
         "  type: userpass",
         "  userpass:",
@@ -2601,12 +2599,12 @@ def _hysteria_kick(state, names):
 # Client links
 # --------------------------------------------------------------------------
 
-def _vmess_link(domain, acct, port, net, tls, path):
+def _vmess_link(domain, acct, port, net, path):
     payload = {"v": "2", "ps": acct["name"], "add": domain, "port": str(port),
                "id": acct["secret"], "aid": "0", "scy": "auto", "net": net,
                "type": "none", "host": domain, "path": path,
-               "tls": "tls" if tls else "", "sni": domain if tls else ""}
-    if net == "grpc" and tls:
+               "tls": "tls", "sni": domain}
+    if net == "grpc":
         # h2 only, like the VLESS/Trojan gRPC links: 443 advertises
         # http/1.1 first, so a client offering both would negotiate
         # http/1.1. Older clients ignore the unknown JSON key.
@@ -2632,11 +2630,10 @@ def links_for(state, acct):
     if proto == "hysteria":
         # User and password are percent-encoded separately, so a colon,
         # @ or slash in a chosen password cannot move the separator or
-        # the host. insecure=1 on every link and no pinSHA256, on the
-        # owner's instruction; the card says plainly what that costs.
+        # the host. The client verifies the certificate for this SNI.
         user = urllib.parse.quote(name, safe="")
         password = urllib.parse.quote(acct["secret"], safe="")
-        query = urllib.parse.urlencode({"sni": domain, "insecure": "1"})
+        query = urllib.parse.urlencode({"sni": domain})
         return [
             (label, f"hysteria2://{user}:{password}@{domain}:{ports}/"
                     f"?{query}#{urllib.parse.quote(tag, safe='')}")
@@ -2652,52 +2649,37 @@ def links_for(state, acct):
     links = []
     if proto == "shadowsocks":
         userinfo = _ss_userinfo(acct["secret"])
-        for label, port, security in (("WS TLS 443", 443, "tls"),
-                                      ("WS 80", 80, "none")):
-            query = {"type": "ws", "security": security, "host": domain,
-                     "path": spec["path"]}
-            if security == "tls":
-                query["sni"] = domain
-            links.append((label, f"ss://{userinfo}@{domain}:{port}?"
-                                 f"{urllib.parse.urlencode(query)}"
-                                 f"#{urllib.parse.quote(name, safe='')}"))
+        query = {"type": "ws", "security": "tls", "host": domain,
+                 "path": spec["path"], "sni": domain}
+        links.append(("WS TLS 443", f"ss://{userinfo}@{domain}:443?"
+                                    f"{urllib.parse.urlencode(query)}"
+                                    f"#{urllib.parse.quote(name, safe='')}"))
         links.append(("direct 8388 TCP/UDP",
                       f"ss://{userinfo}@{domain}:8388"
                       f"#{urllib.parse.quote(name, safe='')}"))
         return links
-    for label, port, tls in (("WS TLS 443", 443, True), ("WS 80", 80, False)):
-        if proto == "vmess":
-            links.append((label, _vmess_link(domain, acct, port, "ws", tls,
-                                             spec["path"])))
-            continue
-        query = {"type": "ws", "security": "tls" if tls else "none",
+    if proto == "vmess":
+        links.append(("WS TLS 443", _vmess_link(domain, acct, 443, "ws",
+                                                 spec["path"])))
+    else:
+        query = {"type": "ws", "security": "tls", "sni": domain,
                  "host": domain, "path": spec["path"]}
         if proto == "vless":
             query = {"encryption": "none", **query}
-        if tls:
-            query["sni"] = domain
-        links.append((label, _uri(proto, acct["secret"], domain, port,
-                                  query, name)))
+        links.append(("WS TLS 443", _uri(proto, acct["secret"], domain, 443,
+                                           query, name)))
     if spec["grpc_service"]:
-        # Port-specific, unlike WS: 443 TLS and 80 plain are recognised
-        # by the HTTP/2 preface behind HAProxy, 2053 is nginx TLS. No
-        # gRPC on the other HAProxy ports, and 80 has no TLS at all.
-        for label, port, tls in (("gRPC TLS 443", 443, True), ("gRPC 80", 80, False),
-                           ("gRPC TLS 2053", 2053, True)):
+        for port in (443, 2053):
+            label = f"gRPC TLS {port}"
             if proto == "vmess":
                 # VMess share JSON has no serviceName field; clients
                 # read the gRPC service name out of "path".
                 links.append((label,
-                              _vmess_link(domain, acct, port, "grpc", tls,
-                                          spec["grpc_service"])))
+                               _vmess_link(domain, acct, port, "grpc",
+                                           spec["grpc_service"])))
                 continue
-            query = {"type": "grpc",
-                     "security": "tls" if tls else "none"}
-            if tls:
-                query["sni"] = domain
-            query["serviceName"] = spec["grpc_service"]
-            if tls:
-                query["alpn"] = "h2"
+            query = {"type": "grpc", "security": "tls", "sni": domain,
+                     "serviceName": spec["grpc_service"], "alpn": "h2"}
             if proto == "vless":
                 query = {"encryption": "none", **query}
             links.append((label, _uri(proto, acct["secret"], domain,
@@ -3017,10 +2999,9 @@ def show_xray(state, acct, created=False):
         ("WS path", spec["path"]),
     ]
     if spec["grpc_service"]:
-        pairs.append(("gRPC", f"443 TLS / 80 / 2053 TLS  ·  service {spec['grpc_service']}"))
+        pairs.append(("gRPC", f"443 TLS / 2053 TLS  ·  service {spec['grpc_service']}"))
     pairs += [
         ("TLS ports", "443 / 8443 / 2096 / 2087"),
-        ("Plain ports", "80 / 8080 / 8880"),
         ("Host / SNI", state["domain"]),
         (None, None),
         ("IP limit", str(acct["ip_limit"]) if acct.get("ip_limit")
@@ -3032,10 +3013,10 @@ def show_xray(state, acct, created=False):
     title = (f"{names[proto]} ACCOUNT" + (" CREATED" if created else ""))
     _print_box(title, _detail_rows(pairs, width), width, style="double")
     _print_links(links_for(state, acct))
-    print(_dim("\n  WS links also answer on the other TLS/plain ports "
-               "above — change only the port."))
+    print(_dim("\n  WS links also answer on the other TLS ports "
+                "above — change only the port."))
     if spec["grpc_service"]:
-        print(_dim("  gRPC links are port-specific (443/80/2053); port 80 has no TLS."))
+        print(_dim("  gRPC links require TLS on port 443 or 2053."))
     if proto == "shadowsocks":
         print(_dim("  WS links need a client that speaks Shadowsocks over "
                    "WebSocket; 8388 works everywhere."))
@@ -3060,7 +3041,7 @@ def show_ssh(state, acct, password=None, created=False):
         ("Host / SNI", f"{domain}  (or any value, payload mode)"),
         ("OpenVPN", "TCP + UDP 1194  ·  WS /ovpn-ws  ·  any-payload 443/80"),
         ("UDP gateway", "127.0.0.1:7100 / 7200 / 7300  (in tunnel)"),
-        ("SOCKS5", "1080  (same username/password)"),
+        ("SOCKS5", "loopback:1080  (same username/password)"),
         (None, None),
         ("Session limit", str(acct["ip_limit"]) if acct.get("ip_limit")
          else "unlimited"),
@@ -3078,7 +3059,8 @@ def show_ssh(state, acct, password=None, created=False):
           "Upgrade: websocket[crlf][crlf]")
     print(_dim("  Wait for the 101, or start SSH straight away "
                "(no response) — both work."))
-    print(_dim("  Reserved first paths: /vmess /vless /trojan /ss /ssh-ws /ovpn-ws. On 80/443, a first line exactly PRI * HTTP/2.0 goes to gRPC, not SSH."))
+    print(_dim("  Xray paths are reserved and require TLS. "
+               "SSH and OpenVPN also have their own WebSocket paths."))
     print(_dim("  Same any-payload works for OpenVPN too "
                "(443/80); /ovpn-ws is real WebSocket framing."))
     print(_dim('  ' + 'While on OpenVPN, some apps block the server domain/IP. Use the tunnel gateway: TCP profile 10.8.0.1 · UDP profile 10.9.0.1.'))
@@ -3109,8 +3091,8 @@ def show_hysteria(state, acct, created=False):
         ("UDP 53", "DNS port, through the multiplexer"),
         ("UDP 443", "direct"),
         ("Hopping", "443,20000-30000"),
-        ("SNI", f"{domain}  (default; can be changed to any value)"),
-        ("Allow insecure", "ON  (insecure=1)"),
+        ("SNI", domain),
+        ("TLS verification", "required"),
         (None, None),
         ("Device limit", str(acct["ip_limit"]) if acct.get("ip_limit")
          else "unlimited"),
@@ -3123,11 +3105,7 @@ def show_hysteria(state, acct, created=False):
     _print_links(links_for(state, acct))
     print(_dim("\n  Apps with one Authentication Password field need"))
     print(_dim("  username:password in that field, not the password alone."))
-    print(_dim("  Any SNI is accepted, so the SNI above can be changed "
-               "to any value;"))
-    print(_dim("  keep Allow Insecure ON. Insecure means no certificate "
-               "verification,"))
-    print(_dim("  so a man in the middle could impersonate this server."))
+    print(_dim("  Use the configured domain as SNI and verify its certificate."))
     print(_dim("  UDP 53 is Hysteria on the DNS port, not DNS tunnelling. "
                "The limit"))
     print(_dim("  counts devices, not IPs: traffic proxied in on 53 "
@@ -4265,8 +4243,8 @@ def enforce_ssh(state, sessions=None):
 # source networks, /24 or /64 (one CGNAT phone is many addresses) and has no
 # kick-one-IP API, so sharing past the limit disables the account.
 # Hysteria reports devices and can kick an account. OpenVPN can refuse
-# in client-connect, before the tunnel is usable, and its loopback
-# management interface can kill a specific client id if a limit is
+# in client-connect, before the tunnel is usable, and its root-only
+# management socket can kill a specific client id if a limit is
 # lowered or two logins race. Dante has no kick API and a SOCKS
 # connection is not a user session, so SOCKS is distinct source IPs
 # from its connect log, with excess IPs dropped at the firewall.
@@ -4381,12 +4359,13 @@ def openvpn_excess(state, clients):
 
 
 def _openvpn_kill(client):
-    port = OPENVPN_MGMT.get(client["proto"])
-    if not port or not client.get("client_id"):
+    path = OPENVPN_MGMT.get(client["proto"])
+    if not path or not client.get("client_id"):
         return False
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=3) as s:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(3)
+            s.connect(path)
             try:
                 s.recv(4096)
             except OSError:
@@ -4416,9 +4395,7 @@ def openvpn_client_connect(state, env=None, clients=None, now=None):
     env = os.environ if env is None else env
     user = env.get("username") or env.get("common_name") or ""
     acct = next((a for a in state["ssh"] if a["name"] == user), None)
-    if not acct:
-        return 0  # PAM authenticated it; do not break unknown local users
-    if not is_active(acct):
+    if not acct or not is_active(acct):
         return 1
     limit = acct.get("ip_limit") or 0
     if not limit:
@@ -5370,19 +5347,12 @@ def backup(state, path=None):
     if not path:
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         path = f"/root/vps-autoscript-backup-{stamp}.json"
-    token = None
-    try:
-        with open(DOWNLOAD_TOKEN_PATH, encoding="utf-8") as fh:
-            token = fh.read().strip() or None
-    except OSError:
-        pass
     payload = {
         "format": "vps-autoscript-backup", "version": 2,
         "created": datetime.datetime.now().isoformat(timespec="seconds"),
         "state": state,
         "ssh_password_hashes": _shadow_hashes(
             {a["name"] for a in state["ssh"]}),
-        "download_token": token,
         # Hysteria accounts and the stats secret are in the state above.
         # The DNSTT keypair is not, and losing it would change the public
         # key every client holds, so both files travel in this 0600 file.
@@ -5399,11 +5369,66 @@ def backup(state, path=None):
           f"{len(state['xray'])} xray account(s), "
           f"{len(state.get('hysteria', []))} hysteria account(s), "
           f"{len(payload['ssh_password_hashes'])} password hash(es), "
-          f"DNSTT keys {'included' if payload['dnstt_keys'] else 'absent'}, "
-          f"download token {'included' if token else 'absent'}")
+          f"DNSTT keys {'included' if payload['dnstt_keys'] else 'absent'}")
     print("it does not hold the TLS certificate or the OpenVPN PKI; a "
           "restore onto a new box still needs install.sh run first")
     return path
+
+
+def _restore_accounts(state):
+    seen = set()
+    for kind in ("ssh", "xray", "hysteria"):
+        accounts = state.get(kind, [])
+        if not isinstance(accounts, list):
+            die(f"backup {kind} accounts must be a list")
+        for account in accounts:
+            if not isinstance(account, dict):
+                die(f"backup {kind} account must be an object")
+            name = check_name(account.get("name"))
+            try:
+                account["expiry"] = datetime.date.fromisoformat(
+                    account.get("expiry")).isoformat()
+            except (TypeError, ValueError):
+                die(f"backup {kind} account {name} has an invalid expiry")
+            protocol = kind
+            if kind == "xray":
+                protocol = account.get("protocol")
+                if not isinstance(protocol, str):
+                    die(f"backup xray account {name} has no protocol")
+                protocol = ALIASES.get(protocol, protocol)
+                if protocol not in PROTOCOLS:
+                    die(f"backup xray account {name} has an invalid protocol")
+            if kind == "ssh" and name == "root":
+                die("backup tries to manage root; refusing it")
+            if kind != "ssh" and (not isinstance(account.get("secret"), str)
+                                  or not account["secret"]):
+                die(f"backup {kind} account {name} has no secret")
+            key = (protocol, name)
+            if key in seen:
+                die(f"backup has two {protocol} accounts called {name}")
+            seen.add(key)
+    return {name for protocol, name in seen if protocol == "ssh"}
+
+
+def _restore_existing_users(names, managed):
+    existing = set()
+    if TEST_MODE:
+        return existing
+    for name in sorted(names):
+        try:
+            user = pwd.getpwnam(name)
+        except KeyError:
+            continue
+        if name not in managed or user.pw_uid < 1000 or user.pw_shell != "/bin/false":
+            die(f"{name} is not a managed tunnel user on this box")
+        try:
+            tunnel_gid = grp.getgrnam("vps-tunnel").gr_gid
+        except KeyError:
+            die("the local vps-tunnel group is missing")
+        if tunnel_gid not in os.getgrouplist(name, user.pw_gid):
+            die(f"{name} is not a member of the local vps-tunnel group")
+        existing.add(name)
+    return existing
 
 
 def restore(path):
@@ -5414,43 +5439,33 @@ def restore(path):
         die(f"cannot read {path}: {exc}")
     except json.JSONDecodeError as exc:
         die(f"{path} is not valid JSON: {exc}")
-    if payload.get("format") != "vps-autoscript-backup" or "state" not in payload:
+    if (not isinstance(payload, dict)
+            or payload.get("format") != "vps-autoscript-backup"
+            or not isinstance(payload.get("state"), dict)):
         die(f"{path} is not a vps-autoscript backup")
-    state = migrate_state(payload["state"])
-    if not DOMAIN_RE.match(state.get("domain", "")):
+    state = payload["state"]
+    domain = state.get("domain")
+    if not isinstance(domain, str) or not DOMAIN_RE.fullmatch(domain):
         die("backup has no usable domain")
-    hashes = payload.get("ssh_password_hashes") or {}
-    # Validate everything before touching a single system user.
-    for acct in state["ssh"]:
-        check_name(acct["name"])
-        if acct["name"] == "root":
-            die("backup tries to manage root; refusing it")
-        datetime.date.fromisoformat(acct["expiry"])
-        if not TEST_MODE:
-            try:
-                if pwd.getpwnam(acct["name"]).pw_uid < 1000:
-                    die(f"{acct['name']} is a system user on this box; "
-                        f"refusing to overwrite it")
-            except KeyError:
-                pass
-    for acct in state["xray"]:
-        if acct["protocol"] not in PROTOCOLS:
-            die(f"backup has a non-Xray protocol in its xray accounts: "
-                f"{acct['protocol']}")
-        check_name(acct["name"])
-        datetime.date.fromisoformat(acct["expiry"])
-    seen = set()
-    for acct in state.get("hysteria", []):
-        check_name(acct["name"])
-        datetime.date.fromisoformat(acct["expiry"])
-        if not isinstance(acct.get("secret"), str) or not acct["secret"]:
-            die(f"hysteria account {acct['name']} has no password")
-        if acct["name"] in seen:
-            die(f"backup has two hysteria accounts called {acct['name']}; "
-                f"one would silently win in the rendered config")
-        seen.add(acct["name"])
-    dnstt_keys = payload.get("dnstt_keys") or {}
-    if not isinstance(dnstt_keys, dict) or not all(
+    names = _restore_accounts(state)
+    state = migrate_state(state)
+    hashes = payload.get("ssh_password_hashes", {})
+    if not isinstance(hashes, dict) or any(
+            name not in names or not isinstance(value, str)
+            or not re.fullmatch(r"!*[$][A-Za-z0-9./$=,+-]{4,1024}", value)
+            for name, value in hashes.items()):
+        die("backup has invalid SSH password hash records")
+    current = load_state() if os.path.isfile(STATE_PATH) else {}
+    managed = {acct["name"] for acct in current.get("ssh", [])}
+    if managed - names:
+        die("backup omits locally managed SSH accounts; reconcile them "
+            "before restoring")
+    existing = _restore_existing_users(names, managed)
+    # Upload destination and the download URL belong to the destination host.
+    state["rclone_remote"] = current.get("rclone_remote", "")
+    dnstt_keys = payload.get("dnstt_keys", {})
+    if not isinstance(dnstt_keys, dict) or dnstt_keys.keys() - {
+            "server.key", "server.pub"} or not all(
             isinstance(v, str) and v for v in dnstt_keys.values()):
         die("backup DNSTT keys are not text")
     if bool(dnstt_keys.get("server.key")) != bool(dnstt_keys.get("server.pub")):
@@ -5468,28 +5483,22 @@ def restore(path):
     restored, passwordless = [], []
     for acct in state["ssh"]:
         name = acct["name"]
-        exists = False
-        if not TEST_MODE:
-            try:
-                pwd.getpwnam(name)
-                exists = True
-            except KeyError:
-                pass
-        if exists:
+        if name in existing:
             system_run(["usermod", "-s", "/bin/false", "-e", acct["expiry"],
                         "-a", "-G", "vps-tunnel", name])
         else:
             system_run(["useradd", "-M", "-N", "-s", "/bin/false",
                         "-e", acct["expiry"], "-G", "vps-tunnel", name])
-        if hashes.get(name):
+        if name in hashes:
             system_run(["chpasswd", "-e"], input=f"{name}:{hashes[name]}\n",
                        text=True)
             restored.append(name)
         else:
+            acct["disabled"] = True
+            acct["disabled_reason"] = "locked by operator: no restored password"
             passwordless.append(name)
-    if payload.get("download_token"):
-        atomic_write(DOWNLOAD_TOKEN_PATH, payload["download_token"] + "\n",
-                     0o600)
+        if acct.get("disabled"):
+            system_run(["usermod", "-L", name])
     if isinstance(payload.get("banner"), dict) and payload["banner"].get("text"):
         set_banner(payload["banner"]["text"])
         if not payload["banner"].get("enabled", True):
@@ -6023,6 +6032,7 @@ OWN_PATHS = [
     "/etc/letsencrypt/renewal-hooks/deploy/vps-autoscript.sh",
     "/etc/openvpn/server/server-tcp.conf",
     "/etc/openvpn/server/server-udp.conf",
+    "/etc/pam.d/vps-autoscript-openvpn",
     "/var/log/vps-autoscript",
     "/var/log/vps-autoscript-install.log",
     "/usr/local/lib/vps-autoscript",
@@ -6081,6 +6091,11 @@ def uninstall(state, yes=False):
         if name.startswith(("vps-autoscript", "ssh-ws.", "ovpn-ws.",
                             "badvpn-udpgw")):
             _remove(os.path.join(SYSTEMD_DIR, name))
+    for name in (
+            "xray.service.d/99-vps-autoscript-config-access.conf",
+            "openvpn-server@server-tcp.service.d/99-vps-autoscript-management.conf",
+            "openvpn-server@server-udp.service.d/99-vps-autoscript-management.conf"):
+        _remove(os.path.join(SYSTEMD_DIR, name))
     # Our own SOCKS5 unit exists only where the distro has no Dante
     # (Debian 13); remove exactly that file, identified by what it
     # runs, never a distro unit at another path.
@@ -6242,16 +6257,16 @@ PORT_TABLE = [
     ("tcp", "445/777", "SSH over SSL (stunnel)"),
     ("tcp", "443/8443/2096/2087",
      "HAProxy TLS: WS/payload to SSH; gRPC on 443 only"),
-    ("tcp", "80/8080/8880", "HAProxy HTTP: WS/payload/ACME; gRPC on 80 only"),
+    ("tcp", "80/8080/8880", "HAProxy HTTP: SSH/OpenVPN WS, payload and ACME"),
     ("tcp", "2053", "nginx gRPC TLS: vmess-grpc vless-grpc trojan-grpc"),
-    ("tcp", "1080", "SOCKS5 (dante), SSH username/password"),
+    ("tcp", "127.0.0.1:1080", "SOCKS5 (loopback), SSH username/password"),
     ("tcp+udp", "1194", "OpenVPN"), ("tcp+udp", "8388", "Shadowsocks direct"),
     ("tcp", "127.0.0.1:7100/7200/7300", "udpgw gateway, TCP (through the tunnel)"),
     ("tcp", "127.0.0.1:10001-10007", "Xray WS and gRPC inbounds (loopback)"),
     ("tcp", "127.0.0.1:10008", "nginx gRPC behind HAProxy (loopback)"),
     ("tcp", "127.0.0.1:10012/10015", "OpenVPN-WS and SSH-WS proxies (loopback)"),
     ("tcp", "127.0.0.1:10016", "any-payload SSH/OpenVPN injector proxy (loopback)"),
-    ("tcp", "127.0.0.1:10080", "nginx default site (loopback)"),
+    ("tcp", "127.0.0.1:10080/10081", "ACME and TLS profile backends"),
     ("tcp", "127.0.0.1:10085", "Xray stats API (loopback only)"),
     ("udp", "53", "UDP 53 multiplexer: Hysteria, plus DNSTT TXT if set up"),
     ("udp", "443", "Hysteria2 direct (QUIC)"),
@@ -6332,11 +6347,10 @@ def ports_report():
 
 # --- The Ports setting: incoming TCP + UDP, persistent -----------------
 # Two modes, saved in ports.json so an installer rerun or update keeps
-# the operator's choice. "open" (the fresh-install default, and what a
-# missing file means, so the first v1.0.3 update opens an old install)
-# is UFW default allow incoming with this script's old per-port allows
-# deleted. "closed" is the exact script ports below allowed first, then
-# default deny incoming. Specific ports are managed exceptions in either
+# the operator's choice. "closed" is the fresh-install default: allow the
+# script ports below, then deny other incoming traffic by default. "open"
+# is the operator's explicit choice to allow other incoming traffic.
+# Specific ports are managed exceptions in either
 # mode: a prepended allow or deny pair, TCP and UDP always together, so
 # they beat the default and ordinary operator user rules. Outgoing is
 # always default allow, forwarding always ACCEPT, IPv4 and IPv6 alike.
@@ -6406,7 +6420,7 @@ def validate_specific_port(value):
 def ports_settings():
     """The saved setting: {"mode", "specific": {"3000": "open"}}.
 
-    Missing means all ports open, the fresh and first-update default.
+    Missing means script ports only, the fresh-install default.
     Anything invalid is a clear error, never a silent reset: a box the
     operator closed must not reopen because a file was mistyped.
     """
@@ -6414,7 +6428,7 @@ def ports_settings():
         with open(PORTS_STATE_PATH, encoding="utf-8") as fh:
             text = fh.read()
     except FileNotFoundError:
-        return {"mode": "open", "specific": {}}
+        return {"mode": "closed", "specific": {}}
     except OSError as exc:
         die(f"{PORTS_STATE_PATH} cannot be read: {exc}")
     try:
@@ -6715,9 +6729,8 @@ def change_ports(action, port=None):
 def apply_ports_settings():
     """Apply the saved setting exactly as saved (the installer's path).
 
-    No file means a fresh install or the first v1.0.3 update: all ports
-    open, written down and applied. An existing choice is reapplied
-    without ever passing through the other mode.
+    Without a saved file, allow only script ports by default. An existing
+    choice is reapplied without ever passing through the other mode.
     """
     with _ports_lock():
         existed = os.path.exists(PORTS_STATE_PATH)
@@ -8261,12 +8274,26 @@ def backup_dir():
     return f"{ETC_DIR}/backups"
 
 
+def _rclone_crypt_remote(remote):
+    if not isinstance(remote, str) or not re.fullmatch(
+            r"[A-Za-z0-9_.][A-Za-z0-9_.-]*:[^\s]*", remote):
+        return False
+    try:
+        result = system_run(["rclone", "listremotes", "--long"], check=False,
+                            capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    name = remote.partition(":")[0] + ":"
+    return result.returncode == 0 and any(
+        line.split()[:2] == [name, "crypt"] for line in result.stdout.splitlines())
+
+
 def _rclone_copy(state, path, required=False):
     remote = state.get("rclone_remote") or ""
     if not remote:
         return
-    if not shutil.which("rclone") and not TEST_MODE:
-        message = f"rclone remote {remote} is set but rclone is not installed"
+    if not _rclone_crypt_remote(remote):
+        message = "backup uploads require a verified rclone crypt remote"
         if required:
             die(message)
         print(f"warning: {message}; local backup kept")
@@ -8284,8 +8311,8 @@ def auto_backup(state, keep=7, rclone_required=False):
     """Non-interactive daily backup with rotation, for the timer.
 
     Same 0600 payload as `backup`, into /etc/vps-autoscript/backups,
-    keeping the newest `keep` files, and copied with rclone when a remote
-    is configured. A failed rclone copy never fails the local backup.
+    keeping the newest `keep` files. Only rclone crypt remotes receive
+    uploads. A failed copy never removes the local backup.
     """
     os.makedirs(backup_dir(), exist_ok=True)
     if not TEST_MODE:
@@ -8368,9 +8395,8 @@ def rclone_backup(state, remote=None, clear=False):
         print("rclone remote cleared; autobackup stays local")
         return
     if remote:
-        if not re.fullmatch(r"[A-Za-z0-9_.-]+:[^\s]*", remote):
-            die("remote must look like name:path, as configured in rclone "
-                "itself (run rclone config first; no credentials live here)")
+        if not _rclone_crypt_remote(remote):
+            die("configure an rclone crypt remote before enabling uploads")
         state["rclone_remote"] = remote
         save_state(state)
     if not state.get("rclone_remote"):
@@ -10111,12 +10137,11 @@ def _ask_username(state, kind):
 
 
 def _ask_password(system_account=False, optional=False):
-    """The seller chooses it. Visible on purpose: it is printed on the
-    customer card seconds later, and a hidden prompt only buys typos."""
+    """Prompt without echo before rendering the requested account card."""
     label = ("password (blank = generate a random one)" if optional
              else "password (your choice)")
     while True:
-        answer = _ask(label)
+        answer = getpass.getpass(f"{label}: ")
         if not answer and optional:
             return None
         try:

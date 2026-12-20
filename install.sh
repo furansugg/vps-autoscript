@@ -23,7 +23,7 @@
 # HTTP-style payload, however malformed or pipelined, goes to an
 # original payload proxy that answers 101 to waiting apps, stays silent for apps that start SSH at once, and bridges SSH), nginx
 # behind it (ACME webroot,
-# tokenised client downloads, gRPC on 443/80 behind HAProxy
+# tokenised client downloads, gRPC on 443 behind HAProxy
 # and over TLS on 2053), Xray (VMess,
 # VLESS, Trojan, Shadowsocks over WebSocket and gRPC, Shadowsocks
 # direct on 8388 TCP/UDP, stats API for quota/IP limits), Hysteria2
@@ -51,24 +51,29 @@ set -Eeuo pipefail
 # The release version lives here and nowhere else. See RELEASING.md:
 # bump it with CHANGELOG.md, never reuse a version, and add the exact
 # code commit and this file's hash to versions.json after pushing.
-SCRIPT_EDITION="vps-autoscript"
-SCRIPT_VERSION="1.0.8"
+SCRIPT_EDITION="vps-autoscript-hardening"
+SCRIPT_VERSION="2.0.0"
 # Display name only; SCRIPT_EDITION stays the internal id in the marker
 # and every update/rollback check. manage.py holds the same words for
 # the terminal and Telegram; this copy exists because the installer
 # runs before manage.py is on the box.
 SCRIPT_DISPLAY_NAME="VPS-AUTOSCRIPT"
-REPO_RAW="${VPS_AUTOSCRIPT_RAW:-https://raw.githubusercontent.com/techclin/vps-autoscript/main}"
+REPO_RAW="${VPS_AUTOSCRIPT_RAW:-https://raw.githubusercontent.com/furansugg/vps-autoscript/hardening}"
 # sha256 of the component files in this repo; update these in the same
 # commit whenever manage.py, ssh_ws_proxy.py, ssh_payload_proxy.py,
 # telegram_bot.py, udp53_mux.py, socks5_proxy.py or openvpn_dns.py changes.
-MANAGE_SHA256="9ef7441aa8167dbaffa8f5577286efc6dd9d6326d520945573fb42fbf448666d"
+MANAGE_SHA256="8c8c026519f81bd5cb4fcaef13c6924b8e1ef767c428ae3c6bc1ce4d0bc15ebd"
 WS_SHA256="6cc655106eb292e8b0da00cbe2f38b770f16bd80c10bc675a6562db5a3d0714a"
-TELEGRAM_SHA256="f48bcdd00364bd928f7167cfe1fcdaa6438ef020431a5789b882888e7586418a"
+TELEGRAM_SHA256="520ed59cee79a7e70dd5be8e0772bcc5fa645cb929b8c1ce986f240c4f73cadc"
 UDP53_SHA256="978c4dcd8d35fd330e22f2773d924d8dc250123b014fd6ba1c56492ac32547b7"
 PAYLOAD_SHA256="2bf0b559a8ebc35d5d7ba555f9d537b47302e68a2d2f87ed789c06a2227b8108"
-SOCKS_SHA256="ec1dd040780f4233b72470b4fe2569570ff4feb84ad6a05cc7dd110ae5b36d9b"
+SOCKS_SHA256="2dc16b18b2c61b79e8421ee1bfd61ea36f0b4c995d95cce146f8521e447af67d"
 OPENVPN_DNS_SHA256="4e8d334a61b06e790dcc56b52dbf07e97949788ada63dd53a711526571a62338"
+
+XRAY_INSTALL_COMMIT="9d3ad49a3294d4c1d042f1fb6a16360b4d1befd1"
+XRAY_INSTALL_SHA256="91fd40e9b6f222b5819f3ba91f0bfb4bb8c4d425a7c0ffe9d8b155d25ed79609"
+XRAY_VERSION="v26.11.9"
+XRAY_ARCHIVE_SHA256="b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82"
 
 # Upstream tunnel daemons, pinned exactly. Hysteria2 v2.14.1 (MIT), the
 # plain linux-amd64 asset (not the AVX build, which older VPS CPUs cannot
@@ -110,10 +115,10 @@ TLS_DIR="$STATE_DIR/tls"
 # Every port this script serves to the internet. manage.py carries
 # the same lists for the Ports menu (a test holds them together);
 # here they are for verification. Loopback backends
-# (10001-10016, 10053, 10080, 10085, 7100/7200/7300) are deliberately
+# (1080, 10001-10016, 10053, 10080/10081, 10085, 7100/7200/7300) are deliberately
 # absent. The Hysteria2 hopping range 20000-30000/udp is a NAT
 # redirect below; it has no listening socket of its own.
-PUBLIC_TCP=(22 80 109 143 443 445 777 1080 1194 2053 2087 2096 2222 2223
+PUBLIC_TCP=(22 80 109 143 443 445 777 1194 2053 2087 2096 2222 2223
             8080 8388 8443 8880)
 PUBLIC_UDP=(53 443 1194 8388)
 
@@ -214,6 +219,7 @@ step() {
 }
 warn() { printf 'warning: %s\n' "$*" >&2; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
+sha256_of() { sha256sum "$1" | awk '{print $1}'; }
 on_error() {
     printf '\nINSTALL FAILED at line %s: %s\n' "$1" "$2" >&2
     printf 'Nothing after this point ran. Full log: %s\n' "$LOG_FILE" >&2
@@ -236,6 +242,8 @@ mkdir -p "$(dirname "$LOG_FILE")" "$STATE_DIR" "$LIB_DIR"
 # its own group), but nobody can list the state directory, and the state
 # file, token and keys inside keep their own tight modes.
 chmod 751 "$STATE_DIR"
+(umask 077; touch "$LOG_FILE")
+chmod 600 "$LOG_FILE"
 exec > >(tee -a "$LOG_FILE") 2>&1
 print_header
 step "Checking server and domain"
@@ -325,7 +333,7 @@ export NEEDRESTART_MODE=l
 # suite commented out), rewriting *.debian.org hosts never touches
 # it, and libc6-dev then lags the installed libc6
 # (2.31-13+deb11u11 vs u14), so build-essential is uninstallable and
-# the Dropbear 2019.78 default build falls back to the distro
+# a legacy Dropbear build falls back to the distro
 # version. So also add any archive suite still missing -- main,
 # updates and security -- in our own sources file, whatever mirror
 # the provider shipped; provider sources are kept and any previous
@@ -531,16 +539,9 @@ ln -sf "$LIB_DIR/manage.py" /usr/local/sbin/menu
 # --- are fetched and hash-verified first for exactly this: outgoing
 # --- always stays open, so even a closed box can fetch them, and no
 # --- policy is touched before the one backend that owns it is here.
-# --- No ports.json (a fresh install, or the first v1.0.3 update of an
-# --- old one) means all ports open: UFW default allow incoming and
-# --- outgoing, IPv4 and IPv6, this script's old per-port allows
-# --- deleted -- a default policy is not tied to one protocol, so that
-# --- covers TCP, UDP and ICMP, and an app the operator installs later
-# --- on any free port just works. A saved choice is reapplied exactly
-# --- as saved: "Script ports only" allows the exact script ports
-# --- first, then default deny incoming, and a rerun never briefly
-# --- opens a closed box or cuts off the session running it. Specific
-# --- opened/closed ports are managed TCP+UDP exceptions in either
+# --- Without ports.json, allow script ports only and deny other incoming
+# --- traffic by default. A saved choice is reapplied exactly as saved.
+# --- Specific opened/closed ports are managed TCP+UDP exceptions in either
 # --- mode. Outgoing is always default allow and forwarding ACCEPT
 # --- (OpenVPN clients are NATed through this box), or tunnels and
 # --- updates would break. The firewall is never reset and unrelated
@@ -556,14 +557,14 @@ ln -sf "$LIB_DIR/manage.py" /usr/local/sbin/menu
 # --- live in nat.sh, reapplied on boot by vps-autoscript-nat.service
 # --- after UFW (and by every ports change), which is our netfilter
 # --- persistence (no separate netfilter-persistent to fight UFW). ----
-step "Configuring UFW ports (TCP + UDP; all open by default)"
+step "Configuring UFW ports (TCP + UDP; script ports only by default)"
 "$LIB_DIR/manage.py" ports apply
 
 # Random path segment for client downloads, generated once and kept.
 # The file is 0600; the nginx site that names it is 0640 root, so local
 # tunnel accounts (nologin anyway) cannot read the token off disk.
 if [[ ! -s "$STATE_DIR/download-token" ]]; then
-    openssl rand -hex 16 > "$STATE_DIR/download-token"
+    (umask 077; openssl rand -hex 16 > "$STATE_DIR/download-token")
 fi
 chmod 600 "$STATE_DIR/download-token"
 DOWNLOAD_TOKEN="$(tr -d '[:space:]' < "$STATE_DIR/download-token")"
@@ -718,8 +719,6 @@ cat > /etc/ssh/sshd_config.d/99-vps-autoscript.conf <<EOF
 Port 22
 Port 2222
 Port 2223
-PasswordAuthentication yes
-AllowTcpForwarding yes
 ClientAliveInterval 60
 ClientAliveCountMax 3
 Banner $STATE_DIR/banner.plain.txt
@@ -731,6 +730,13 @@ Match LocalPort 2223
     Banner $STATE_DIR/banner.txt
 Match Address 127.0.0.1 LocalPort 2223
     PermitRootLogin no
+Match Group vps-tunnel
+    PasswordAuthentication yes
+    AllowTcpForwarding local
+    AllowStreamLocalForwarding no
+    AllowAgentForwarding no
+    X11Forwarding no
+    PermitTTY no
 Match all
 EOF
 # How the drop-in reaches sshd depends on the OpenSSH version.
@@ -842,10 +848,11 @@ set_default /etc/default/dropbear NO_START 0
 set_default /etc/default/dropbear DROPBEAR_PORT 109
 # Tunnel daemon, not admin SSH: no root login at all (-w), few auth
 # tries, keepalives so dead phone tunnels are reaped. Password auth
-# and TCP forwarding stay on (no -s/-j/-k); accounts are /bin/false
+# and local TCP forwarding stay on; -k disables remote forwarding.
+# Accounts are /bin/false
 # in vps-tunnel. OpenSSH on 22/2222/2223 keeps admin as found and
 # takes DNSTT on loopback 2223, root denied on that route only.
-set_default /etc/default/dropbear DROPBEAR_EXTRA_ARGS "\"-p 143 -w -T 5 -K 60 -b $STATE_DIR/banner.txt\""
+set_default /etc/default/dropbear DROPBEAR_EXTRA_ARGS "\"-p 143 -w -k -T 5 -K 60 -b $STATE_DIR/banner.txt\""
 # Per-channel receive window (phone upload; download is the client's
 # window). Credit returns after a third is drained, so 256 KiB capped
 # one channel near 9 Mbit/s at 150 ms; 512 KiB doubles it without the
@@ -890,11 +897,7 @@ WantedBy=multi-user.target
 EOF
     systemctl daemon-reload
 fi
-# Dropbear 2019.78 is the default; a version explicitly chosen
-# in the menu (or a manual override already on the box) survives
-# reruns/updates and is never overridden. Apply before the
-# restart below; if the default cannot be built/verified, the
-# system Latest is used so the install never breaks.
+# Use the distro package unless the operator has selected a version.
 "$LIB_DIR/manage.py" dropbear-version apply --no-restart \
     || warn "Dropbear version choice could not be reapplied; the previous Dropbear was kept"
 # A pre-systemd (sysv) Dropbear daemon can outlive updates and
@@ -923,33 +926,34 @@ systemctl reset-failed dropbear >/dev/null 2>&1 || true
 systemctl enable --now dropbear
 systemctl restart dropbear
 
-# --- Xray: official XTLS installer, verified download. Done before TLS
-# --- so the state file (which names the domain) already exists when the
-# --- certbot deploy hook first runs; every Xray inbound is plain
-# --- loopback or Shadowsocks, so none of them needs a certificate. ------
-step "Installing Xray (official XTLS installer)"
-XRAY_INSTALLER="$(mktemp)"
-# Upstream is deliberately unpinned (the official installer, latest
-# release), so there is no hash to check; what can be checked is that
-# the download finished, is not empty and is whole enough to parse,
-# before any of it runs. A download cut halfway stops here and the
-# installed Xray, if any, is never touched.
-if ! curl -fsSL https://github.com/XTLS/Xray-install/raw/main/install-release.sh -o "$XRAY_INSTALLER"; then
-    rm -f "$XRAY_INSTALLER"
-    die "Xray installer download failed: https://github.com/XTLS/Xray-install/raw/main/install-release.sh; the installed Xray was left unchanged"
-fi
-if [[ ! -s "$XRAY_INSTALLER" ]]; then
-    rm -f "$XRAY_INSTALLER"
-    die "Xray installer downloaded empty; the installed Xray was left unchanged"
-fi
-if ! bash -n "$XRAY_INSTALLER"; then
-    rm -f "$XRAY_INSTALLER"
-    die "Xray installer downloaded incomplete or invalid (bash syntax check failed, see above); the installed Xray was left unchanged"
-fi
-bash "$XRAY_INSTALLER" install
-rm -f "$XRAY_INSTALLER"
+# --- Xray: upstream installer and archive pinned independently. ----------
+install_pinned_xray() (
+    stage="$(mktemp -d "$LIB_DIR/.xray-XXXXXX")"
+    trap 'rm -rf -- "$stage"' EXIT
+    curl -fsSL "https://raw.githubusercontent.com/XTLS/Xray-install/$XRAY_INSTALL_COMMIT/install-release.sh" \
+        -o "$stage/install.sh" || die "could not download the pinned Xray installer"
+    [[ "$(sha256_of "$stage/install.sh")" == "$XRAY_INSTALL_SHA256" ]] \
+        || die "Xray installer SHA-256 mismatch"
+    bash -n "$stage/install.sh" || die "pinned Xray installer failed syntax check"
+    curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/$XRAY_VERSION/Xray-linux-64.zip" \
+        -o "$stage/xray.zip" || die "could not download the pinned Xray archive"
+    [[ "$(sha256_of "$stage/xray.zip")" == "$XRAY_ARCHIVE_SHA256" ]] \
+        || die "Xray archive SHA-256 mismatch"
+    # Local mode uses the verified archive without resolving a release.
+    TMPDIR="$stage" bash "$stage/install.sh" install --local "$stage/xray.zip"
+)
+step "Installing pinned Xray $XRAY_VERSION"
+install_pinned_xray
 [[ -x /usr/local/bin/xray ]] || die "Xray binary missing after official install"
 /usr/local/bin/xray version | awk 'NR == 1'  # not head: pipefail+SIGPIPE
+
+groupadd -f -r vps-xray-config
+mkdir -p /etc/systemd/system/xray.service.d
+cat > /etc/systemd/system/xray.service.d/99-vps-autoscript-config-access.conf <<'EOF'
+[Service]
+SupplementaryGroups=vps-xray-config
+EOF
+systemctl daemon-reload
 
 # The access log the limit enforcer reads lives here, so the directory
 # must be writable by whoever the xray unit actually runs as.
@@ -1096,16 +1100,23 @@ write_nginx_config() {
     if [[ ! -s /var/www/html/index.html ]]; then
         printf '<!doctype html><title>%s</title><p>OK</p>\n' "$DOMAIN" > /var/www/html/index.html
     fi
+    (umask 027; touch /etc/nginx/sites-available/vps-autoscript)
+    chmod 640 /etc/nginx/sites-available/vps-autoscript
     cat > /etc/nginx/sites-available/vps-autoscript <<EOF
-# vps-autoscript: HAProxy is the public front; this server is loopback
-# only, for the ACME webroot, the plain site and client downloads.
+# vps-autoscript: ACME and TLS-only downloads use separate backends.
 server {
     listen 127.0.0.1:10080 default_server;
     server_name $DOMAIN _;
     root /var/www/html;
 
     location /.well-known/acme-challenge/ { try_files \$uri =404; }
-    location / { try_files \$uri \$uri/ =404; }
+    location / { return 404; }
+}
+
+server {
+    listen 127.0.0.1:10081 default_server;
+    server_name $DOMAIN _;
+    location / { return 404; }
 
     # Unguessable token path. A generated index.html (not autoindex)
     # makes the directory URL on account cards list the profiles;
@@ -1114,12 +1125,13 @@ server {
         alias $STATE_DIR/clients/;
         index index.html;
         autoindex off;
+        access_log off;
         add_header Cache-Control "no-store";
     }
 }
 EOF
-    # gRPC behind HAProxy: 443 (TLS already terminated there) and 80
-    # (clear h2c). HAProxy recognised the HTTP/2 preface and sends
+    # gRPC behind HAProxy: 443 (TLS already terminated there).
+    # HAProxy recognises the HTTP/2 preface and sends
     # PROXY v2, so $proxy_protocol_addr is the real client. No
     # certificate is needed, so this is emitted always -- the HAProxy
     # backend exists even in pre-cert http mode, and ACME is untouched.
@@ -1127,7 +1139,7 @@ EOF
     {
         cat <<EOF
 
-# Xray gRPC behind HAProxy (443 TLS / 80 plain): loopback h2c only.
+# Xray gRPC behind HAProxy (443 TLS): loopback h2c only.
 server {
     $h2c_listen
     server_name $DOMAIN;
@@ -1191,7 +1203,6 @@ EOF
         printf '}\n'
         } >> /etc/nginx/sites-available/vps-autoscript
     fi
-    chmod 640 /etc/nginx/sites-available/vps-autoscript
     ln -sf /etc/nginx/sites-available/vps-autoscript /etc/nginx/sites-enabled/vps-autoscript
     rm -f /etc/nginx/sites-enabled/default
     nginx -t
@@ -1236,34 +1247,47 @@ EOF
 # real client), and there is no HTTP keep-alive to manage -- nginx
 # still speaks it end to end on the two paths that reach it.
 haproxy_routes() {
+    local transport="$1"
     cat <<'EOF'
     tcp-request inspect-delay 5s
-    tcp-request content accept if { req.payload(0,0) -m reg \n }
     acl p_ssh_ws  req.payload(0,0) -m reg ^[^[:space:]]+[[:space:]]+/ssh-ws([/?]|[[:space:]]|$)
     acl p_ovpn_ws req.payload(0,0) -m reg ^[^[:space:]]+[[:space:]]+/ovpn-ws([/?]|[[:space:]]|$)
     acl p_vmess   req.payload(0,0) -m reg ^[^[:space:]]+[[:space:]]+/vmess([/?]|[[:space:]]|$)
     acl p_vless   req.payload(0,0) -m reg ^[^[:space:]]+[[:space:]]+/vless([/?]|[[:space:]]|$)
     acl p_trojan  req.payload(0,0) -m reg ^[^[:space:]]+[[:space:]]+/trojan([/?]|[[:space:]]|$)
     acl p_ss      req.payload(0,0) -m reg ^[^[:space:]]+[[:space:]]+/ss([/?]|[[:space:]]|$)
-    acl p_web     req.payload(0,0) -m reg ^[^[:space:]]+[[:space:]]+/(clients-[A-Za-z0-9_-]+/|\.well-known/acme-challenge/)
+    acl p_acme    req.payload(0,0) -m reg ^[^[:space:]]+[[:space:]]+/\.well-known/acme-challenge/
+    acl p_profiles req.payload(0,0) -m reg ^[^[:space:]]+[[:space:]]+/clients-[A-Za-z0-9_-]+/
     # HTTP/2 client preface, first line only: "PRI * HTTP/2.0\r\n".
     # 16 bytes, not the full 24: inspection ends at that first \n, so a
     # preface split across packets may have nothing after it yet.
     # Binary, not regex: SETTINGS frames with NULs may follow in the
     # same packet. Shorter openings extract nothing and never match.
     acl p_h2      req.payload(0,16) -m bin 505249202a20485454502f322e300d0a
+EOF
+    if [[ "$transport" == "plain" ]]; then
+        cat <<'EOF'
+    tcp-request content reject if p_vmess or p_vless or p_trojan or p_ss or p_profiles or p_h2
+EOF
+    fi
+    cat <<'EOF'
+    tcp-request content accept if { req.payload(0,0) -m reg \n }
     # /ssh-ws before /ss, reserved paths before the payload proxy.
     use_backend ssh_ws  if p_ssh_ws
     use_backend ovpn_ws if p_ovpn_ws
+    use_backend web     if p_acme
+EOF
+    if [[ "$transport" == "tls" ]]; then
+        cat <<'EOF'
     use_backend vmess   if p_vmess
     use_backend vless   if p_vless
     use_backend trojan  if p_trojan
     use_backend ss      if p_ss
-    use_backend web     if p_web
-    # Last, before the payload default: the preface's second token is
-    # "*", so no reserved-path ACL can match it, and WS/ACME/download
-    # connections never even evaluate this rule. 443 and 80 only.
-    use_backend grpc_h2c if p_h2 { dst_port 80 443 }
+    use_backend profiles if p_profiles
+    use_backend grpc_h2c if p_h2 { dst_port 443 }
+EOF
+    fi
+    cat <<'EOF'
     default_backend ssh_payload
 EOF
 }
@@ -1310,7 +1334,7 @@ frontend http_in
     bind :8080
     bind :8880
 EOF
-        haproxy_routes
+        haproxy_routes plain
         if [[ "$mode" == "full" ]]; then
             cat <<EOF
 
@@ -1324,7 +1348,7 @@ frontend https_in
     bind :2096 ssl crt $TLS_DIR/haproxy.pem alpn http/1.1
     bind :2087 ssl crt $TLS_DIR/haproxy.pem alpn http/1.1
 EOF
-            haproxy_routes
+            haproxy_routes tls
         fi
         cat <<'EOF'
 
@@ -1348,6 +1372,9 @@ backend ovpn_ws
 
 backend web
     server nginx 127.0.0.1:10080
+
+backend profiles
+    server nginx 127.0.0.1:10081
 
 backend grpc_h2c
     server nginx 127.0.0.1:10008 send-proxy-v2
@@ -1777,16 +1804,28 @@ for f in ca.crt server.crt server.key ta.key; do
 done
 PAM_PLUGIN="$(dpkg -L openvpn | grep 'openvpn-plugin-auth-pam.so$' | awk 'NR == 1')"
 [[ -n "$PAM_PLUGIN" && -e "$PAM_PLUGIN" ]] || die "OpenVPN PAM plugin not found in the distro package"
+cat > /etc/pam.d/vps-autoscript-openvpn <<'EOF'
+auth required pam_succeed_if.so user ingroup vps-tunnel
+auth include common-auth
+account include common-account
+EOF
 
 write_openvpn() {
-    local proto="$1" subnet="$2" mgmt=10020
+    local proto="$1" subnet="$2"
+    local runtime_dir="vps-autoscript-openvpn-server-$1"
+    local dropin_dir="/etc/systemd/system/openvpn-server@server-$1.service.d"
+    mkdir -p "$dropin_dir"
+    cat > "$dropin_dir/99-vps-autoscript-management.conf" <<EOF
+[Service]
+RuntimeDirectory=$runtime_dir
+RuntimeDirectoryMode=0700
+EOF
     # data-ciphers is OpenVPN 2.5+; 2.4 calls the same list ncp-ciphers
     # and refuses the unknown option.
     local cipher_directive="data-ciphers"
     if [[ "$(openvpn --version 2>/dev/null)" =~ OpenVPN\ 2\.[0-4]\. ]]; then
         cipher_directive="ncp-ciphers"
     fi
-    [[ "$proto" == "udp" ]] && mgmt=10021
     local gateway="${subnet%.0}.1"
     # Explicit routes covering all IPv4 EXCEPT this server's own
     # /32, instead of redirect-gateway + a net_gateway exclusion.
@@ -1825,7 +1864,7 @@ key server.key
 dh none
 ecdh-curve prime256v1
 tls-crypt ta.key
-plugin $PAM_PLUGIN login
+plugin $PAM_PLUGIN vps-autoscript-openvpn
 verify-client-cert none
 username-as-common-name
 duplicate-cn
@@ -1874,7 +1913,8 @@ persist-key
 persist-tun
 status /var/log/openvpn-${proto}-status.log 1
 status-version 2
-management 127.0.0.1 $mgmt
+management /run/$runtime_dir/management.sock unix
+management-client-user root
 script-security 2
 client-connect "$LIB_DIR/manage.py openvpn-client-connect"
 verb 3
@@ -1982,13 +2022,13 @@ ExecStart=$LIB_DIR/nat.sh
 WantedBy=multi-user.target
 EOF
 
-# --- SOCKS5 on 1080, authenticated -----------------------------------------
+# --- SOCKS5 on loopback, authenticated --------------------------------------
 # Ubuntu's dante-server is built with PAM, so the same tunnel accounts
 # work here, and only those: pam_succeed_if keeps root and any other
 # system account out. Private destinations are blocked before the pass
 # rule, so a SOCKS login cannot be turned into a route to the loopback
 # Xray API or the UDP gateway. No open proxy, ever.
-step "Configuring authenticated SOCKS5 on 1080"
+step "Configuring authenticated SOCKS5 on loopback:1080"
 if [[ -n "$DANTE_PKG" ]]; then
 # A rerun after an OS upgrade may find our own danted.service from a
 # distro without Dante; it would shadow the distro unit, so remove
@@ -2005,7 +2045,7 @@ EOF
 cat > /etc/danted.conf <<EOF
 # vps-autoscript SOCKS5. Regenerated by install.sh.
 logoutput: /var/log/vps-autoscript/danted.log
-internal: 0.0.0.0 port = 1080
+internal: 127.0.0.1 port = 1080
 external: $IFACE
 socksmethod: pam.username
 clientmethod: none
@@ -2072,7 +2112,7 @@ chown "$XRAY_USER":root /var/log/vps-autoscript/danted.log
 chmod 640 /var/log/vps-autoscript/danted.log
 cat > /etc/systemd/system/danted.service <<EOF
 [Unit]
-Description=Authenticated SOCKS5 on 1080 (vps-autoscript)
+Description=Authenticated SOCKS5 on loopback:1080 (vps-autoscript)
 After=network.target
 
 [Service]
@@ -2221,8 +2261,6 @@ chmod 755 "$LIB_DIR/slowdns-setup.sh"
 # This section runs after TLS and the state file on purpose: the config
 # the menu renders names the certificate and the accounts.
 step "Installing Hysteria2 $HYSTERIA_VERSION, the UDP 53 multiplexer and DNSTT"
-
-sha256_of() { sha256sum "$1" | awk '{print $1}'; }
 
 if [[ -s "$LIB_DIR/hysteria" && "$(sha256_of "$LIB_DIR/hysteria")" == "$HYSTERIA_SHA256" ]]; then
     log "Hysteria2 $HYSTERIA_VERSION already present and hash-verified; not downloading it again"
@@ -2862,9 +2900,13 @@ else
     printf '  FAILED  53/udp multiplexer not listening on %s\n' "$MUX_IPV4"
     FAILED=1
 fi
-for port in 7100 7200 7300 10001 10002 10003 10004 10005 10006 10007 10008 \
-            10012 10014 10015 10016 10020 10021 10080 10085; do
+for port in 1080 7100 7200 7300 10001 10002 10003 10004 10005 10006 10007 10008 \
+            10012 10014 10015 10016 10080 10081 10085; do
     check_port tcp "$port" loopback
+done
+for proto in tcp udp; do
+    check_cmd "OpenVPN $proto private management socket" \
+        test -S "/run/vps-autoscript-openvpn-server-$proto/management.sock"
 done
 # 10014 above is Hysteria2's traffic-stats API: loopback only, and the
 # quota/device-limit enforcer is blind without it. The hopping range has
@@ -2921,39 +2963,32 @@ cat <<EOF
 Version:       © TECHCLIN · $SCRIPT_DISPLAY_NAME [ v$SCRIPT_VERSION ]  ($SCRIPT_EDITION)
 Domain:        $DOMAIN  ($SERVER_IPV4)
 Xray WS TLS:   443, 8443, 2096, 2087   /vmess /vless /trojan /ss
-Xray WS plain: 80, 8080, 8880          same paths
-Xray gRPC:     443 TLS, 80 plain (no TLS), 2053 TLS
+Xray gRPC:     443 TLS, 2053 TLS
                vmess-grpc vless-grpc trojan-grpc
 Shadowsocks:   8388 TCP/UDP direct, and /ss above
 SSH payload:   ANY payload on every HAProxy port -- any method, path,
                Host/SNI, headers or number of pipelined blocks gets one
                101 and Dropbear SSH. Only /vmess /vless /trojan /ss /ssh-ws
                /ovpn-ws, ACME and the download path are reserved.
-               On 80/443 a first line exactly PRI * HTTP/2.0 is
-               gRPC, not SSH.
+               Xray transports and profile downloads require TLS.
 SSH-WS:        /ssh-ws on every HAProxy port (real WebSocket framing)
 OpenVPN-WS:    /ovpn-ws on every HAProxy port
 OpenSSH:       22, 2222, 2223
 Dropbear:      109, 143
 SSH-SSL:       445, 777 (stunnel to Dropbear)
-SOCKS5:        1080, tunnel accounts only
+SOCKS5:        loopback:1080, tunnel accounts only
 OpenVPN:       TCP/UDP 1194
 UDP gateway:   127.0.0.1:7100, 7200, 7300 (through the SSH tunnel)
 Hysteria2:     UDP 443 direct, UDP 20000-30000 port hopping, and
-               UDP 53 through the multiplexer -- all at once. Any SNI
-               is accepted; keep Allow Insecure ON in the client.
+               UDP 53 through the multiplexer. Use $DOMAIN and verify TLS.
                No account is seeded: menu add-hysteria NAME DAYS
 DNSTT:         $DNSTT_SUMMARY
 SlowDNS:       iodine is retired; UDP 53 is the multiplexer above
 Telegram bot:  off until a token is set in the menu
 Auto reboot:   $AUTO_REBOOT_SUMMARY
-Downloads:     https://$DOMAIN/clients-$DOWNLOAD_TOKEN/client-tcp.ovpn
-               https://$DOMAIN/clients-$DOWNLOAD_TOKEN/client-udp.ovpn
-               (token kept in $STATE_DIR/download-token; treat the
-               URLs above as secrets, they are in $LOG_FILE)
+Downloads:     menu -> OpenVPN & UDP -> Download client files
 Manage:        menu
 Log:           $LOG_FILE
 
-Seeded Xray admin accounts (delete or replace them):
+Use the menu to review or remove the generated Xray accounts.
 EOF
-"$LIB_DIR/manage.py" list --brief 2>/dev/null || "$LIB_DIR/manage.py" list

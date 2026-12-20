@@ -1,6 +1,6 @@
 """© TECHCLIN headers: the terminal banner at every width that matters,
 mini headers, Telegram, the installer header, the default SSH banner's
-migration, and the v1.0.1 pins. Fake marker and state in a temp
+migration, and branch release metadata. Fake marker and state in a temp
 directory; the one real child process is bash running the installer's
 print_header function on its own. Nothing touches a network or a box.
 """
@@ -75,7 +75,7 @@ class Base(unittest.TestCase):
             pathlib.Path(manage.VERSION_FILE).unlink(missing_ok=True)
             return
         pathlib.Path(manage.VERSION_FILE).write_text(json.dumps(
-            {"edition": "vps-autoscript", "version": version,
+            {"edition": manage.EDITION, "version": version,
              "installer_sha256": "a" * 64,
              "installed_at": "2026-12-13T00:00:00Z"}))
 
@@ -86,10 +86,10 @@ class Base(unittest.TestCase):
 
 
 class Constants(Base):
-    def test_display_only_internal_id_unchanged(self):
+    def test_display_branding_and_hardening_edition(self):
         self.assertEqual(manage.BRAND, "© TECHCLIN")
         self.assertEqual(manage.DISPLAY_NAME, "VPS-AUTOSCRIPT")
-        self.assertEqual(manage.EDITION, "vps-autoscript")
+        self.assertEqual(manage.EDITION, "vps-autoscript-hardening")
         self.assertEqual(manage.BRAND_PROTOCOLS,
                          "Xray · SSH · Hysteria2 · DNSTT")
 
@@ -266,7 +266,7 @@ class Telegram(Base):
             self.assertLessEqual(len(text), telegram.MESSAGE_LIMIT)
         update = "\n".join(panel._update_lines())
         self.assertIn("<b>VPS-AUTOSCRIPT [ v1.0.1 ]</b>", update)
-        self.assertIn("(vps-autoscript)", update)   # technical detail kept
+        self.assertIn(f"({manage.EDITION})", update)
 
 
 class InstallerAndRelease(Base):
@@ -274,16 +274,15 @@ class InstallerAndRelease(Base):
         super().setUp()
         self.install = (ROOT / "install.sh").read_text()
 
-    def test_version_bumped_manifest_untouched(self):
-        self.assertIn('\nSCRIPT_EDITION="vps-autoscript"\n', self.install)
-        self.assertIn('\nSCRIPT_VERSION="1.0.8"\n', self.install)
+    def test_hardening_release_metadata(self):
+        self.assertIn('\nSCRIPT_EDITION="vps-autoscript-hardening"\n',
+                      self.install)
+        self.assertIn('\nSCRIPT_VERSION="2.0.0"\n', self.install)
         self.assertIn('\nSCRIPT_DISPLAY_NAME="VPS-AUTOSCRIPT"\n',
                       self.install)
         manifest = json.loads((ROOT / "versions.json").read_text())
-        self.assertEqual(manifest["edition"], "vps-autoscript")
-        self.assertIn([v["version"] for v in manifest["versions"]],
-                      (["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.0.6", "1.0.7"],
-                       ["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.0.6", "1.0.7", "1.0.8"]))  # before/after manifest
+        self.assertEqual(manifest["edition"], "vps-autoscript-hardening")
+        self.assertEqual(manifest["versions"], [])
         self.assertIn("## v1.0.3", (ROOT / "CHANGELOG.md").read_text())
         self.assertIn("# © TECHCLIN · VPS-AUTOSCRIPT",
                       (ROOT / "README.md").read_text())
@@ -304,7 +303,7 @@ class InstallerAndRelease(Base):
             text = got.stdout
             self.assertIn("©", text, width)
             self.assertIn("VPS-AUTOSCRIPT", text, width)
-            self.assertIn("[ v1.0.8 ]", text, width)
+            self.assertIn("[ v2.0.0 ]", text, width)
             if width >= 74:
                 for row in TECHCLIN_ART:
                     self.assertIn(row, text, width)

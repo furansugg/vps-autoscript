@@ -3,6 +3,19 @@
 © TECHCLIN · VPS-AUTOSCRIPT — terminal and Telegram, no web panel.
 Newest first.
 
+## v2.0.0 (hardening branch, unreleased)
+
+- Deny incoming traffic outside the script ports by default. Dropbear uses
+  the distro package by default and OpenSSH password auth is scoped to
+  managed tunnel accounts.
+- Require TLS for Xray WS/gRPC and profile downloads, verify the server
+  certificate in generated Hysteria2 links, and bind SOCKS5 to loopback.
+- Pin the Xray installer and archive, restrict Xray credentials to its
+  service group, and move OpenVPN management to root-only Unix sockets.
+- Require private Telegram chats, restrict restore to managed system
+  accounts, and allow offsite backup only through rclone crypt.
+- Keep the fork's update channel separate from upstream.
+
 ## v1.0.8
 
 *2026-12-18*

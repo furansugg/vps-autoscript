@@ -16,9 +16,9 @@ by `menu setup-telegram`) or the environment, which wins:
     TELEGRAM_TOKEN=<bot token from @BotFather>
     TELEGRAM_ADMINS=<comma separated numeric Telegram user ids>
 
-Only those ids are answered at all, messages and callbacks alike;
-everyone else is ignored in silence. There is no token in this file and
-the token is scrubbed out of every log line.
+Only messages and callbacks from those user ids in private chats are
+answered. Other updates are ignored in silence. There is no token in
+this file and the token is scrubbed out of every log line.
 """
 import contextlib
 import datetime
@@ -2087,9 +2087,9 @@ class Panel:
                 f"🔑 Password <code>{esc(acct['secret'])}</code>",
                 f"🧾 Auth (apps) <code>{esc(acct['name'])}:"
                 f"{esc(acct['secret'])}</code>",
-                f"🌐 Domain <code>{esc(domain)}</code>",
+                f"🌐 Domain / SNI <code>{esc(domain)}</code>",
                 "🚀 UDP <code>53 · 443 · hopping 20000-30000</code>",
-                "✨ Any SNI · Allow Insecure <b>ON</b>",
+                "🔐 Verify the server's TLS certificate.",
                 "<i>One-field apps need username:password, not the "
                 "password alone.</i>",
             ]
@@ -2102,13 +2102,12 @@ class Panel:
                 f"🔑 {secret_label} <code>{esc(acct['secret'])}</code>",
                 f"🌐 Domain <code>{esc(domain)}</code>",
                 f"🛣 WS path <code>{esc(spec['path'])}</code>",
-                "✨ TLS <code>443 / 8443 / 2096 / 2087</code>",
-                "✨ Plain <code>80 / 8080 / 8880</code>",
+                "✨ WS TLS <code>443 / 8443 / 2096 / 2087</code>",
             ]
             if spec.get("grpc_service"):
-                lines.append(f"⚡ gRPC <code>443 TLS / 80 / 2053 TLS · "
+                lines.append(f"⚡ gRPC TLS <code>443 / 2053 · "
                              f"{esc(spec['grpc_service'])}</code>")
-                lines.append("<i>gRPC links are port-specific (443/80/2053); port 80 has no TLS.</i>")
+                lines.append("<i>gRPC links are port-specific (443/2053).</i>")
             if proto == "shadowsocks":
                 lines.append(f"⚫ Direct <code>8388 TCP+UDP</code> · "
                              f"<code>{esc(mg.SS_METHOD)}</code>")
@@ -2324,14 +2323,10 @@ class Panel:
                     for version in groups[heading]]
             rows.append([btn(f"⬅️ {mg._db_t('Back')}", "dropbear")])
         else:
-            default = mg.DROPBEAR_DEFAULT_CHOICE
             rows = [
                 [btn(("✅ " if status["choice"] == "latest" else "")
-                     + mg._db_t("Latest (system)"),
-                     "dropbear|latest")],
-                [btn(("✅ " if status["choice"] == default else "")
-                     + f"{default} · {mg._db_t('default')}",
-                     f"dropbear|{default}")],
+                      + mg._db_t("Latest (system)") + f" · {mg._db_t('default')}",
+                      "dropbear|latest")],
                 [btn(f"{mg._db_t('Older versions')} ›",
                      "dropbear|older")],
                 [btn(f"{mg._db_t('Newer versions')} ›",
@@ -3223,16 +3218,14 @@ class Telegram:
 
     def handle_update(self, update, admins):
         callback = update.get("callback_query")
+        message = (callback or update).get("message") or {}
+        chat = message.get("chat") or {}
+        chat_id = chat.get("id")
+        sender = ((callback or message).get("from") or {}).get("id")
+        if (chat.get("type") != "private" or chat_id is None
+                or not is_admin(sender, admins)):
+            return
         if callback:
-            sender = (callback.get("from") or {}).get("id")
-            if not is_admin(sender, admins):
-                return
-            message = callback.get("message") or {}
-            chat_id = (message.get("chat") or {}).get("id")
-            if chat_id is None:
-                self.call("answerCallbackQuery",
-                          {"callback_query_id": callback.get("id")})
-                return
             self.panel.toast = None
             if callback.get("data") == "speedtest|run":
                 with contextlib.suppress(Exception):
@@ -3266,11 +3259,6 @@ class Telegram:
                     self.edit(chat_id, message["message_id"], screen)
                 else:
                     self.send(chat_id, screen)
-            return
-        message = update.get("message") or {}
-        sender = (message.get("from") or {}).get("id")
-        chat_id = (message.get("chat") or {}).get("id")
-        if chat_id is None or not is_admin(sender, admins):
             return
         text = message.get("text") or ""
         command, args = parse_command(text)

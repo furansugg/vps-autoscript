@@ -86,9 +86,9 @@ class Releases(DropbearBase):
         self.assertIn("ed25519", manage.DROPBEAR_OLD_WARNING)
 
     def test_choice_detection(self):
-        # Fresh/no explicit choice: 2019.78 default (Clinton).
-        self.assertEqual(manage.dropbear_choice(), "2019.78")
-        self.assertEqual(manage.DROPBEAR_DEFAULT_CHOICE, "2019.78")
+        # Fresh installs use the OS-maintained Dropbear package.
+        self.assertEqual(manage.dropbear_choice(), "latest")
+        self.assertEqual(manage.DROPBEAR_DEFAULT_CHOICE, "latest")
         # Explicit Latest is preserved, never overridden by default.
         pathlib.Path(self.paths["DROPBEAR_STATE_PATH"]).write_text(
             json.dumps({"choice": "latest"}))
@@ -128,9 +128,10 @@ class Releases(DropbearBase):
         self.assertNotIn("-K", text)
         self.assertNotIn("-T", text)
 
-    def test_apply_default_falls_back_to_latest(self):
+    def test_apply_explicit_legacy_choice_falls_back(self):
         # Fallback chain: 2019.78 -> 2020.81 -> Latest (system).
-        # Install never breaks; state shows actual + fallback_from.
+        pathlib.Path(self.paths["DROPBEAR_STATE_PATH"]).write_text(
+            json.dumps({"choice": "2019.78"}))
         calls = []
         def fake_switch(choice, restart=True):
             calls.append(choice)
@@ -148,16 +149,17 @@ class Releases(DropbearBase):
         self.assertEqual(manage.dropbear_status()["fallback_from"],
                          "2019.78")
         # Both fail -> Latest.
-        pathlib.Path(self.paths["DROPBEAR_STATE_PATH"]).unlink()
+        pathlib.Path(self.paths["DROPBEAR_STATE_PATH"]).write_text(
+            json.dumps({"choice": "2019.78"}))
         calls.clear()
         def fake_switch2(choice, restart=True):
             calls.append(choice)
             if choice != "latest":
                 raise manage.ManageError("build failed")
-            return "2020.81"
+            return "latest"
         with mock.patch.object(manage, "dropbear_switch",
                                side_effect=fake_switch2):
-            self.assertEqual(manage.dropbear_apply(), "2020.81")
+            self.assertEqual(manage.dropbear_apply(), "latest")
         self.assertEqual(calls, ["2019.78", "2020.81", "latest"])
         # Explicit choice tried first, then next-up, then Latest;
         # all failing raises.
@@ -176,6 +178,8 @@ class Releases(DropbearBase):
     def test_apply_logs_the_failure_detail(self):
         # The Debian 11 fallback was undiagnosable from the install
         # log because dropbear_apply swallowed the exception text.
+        pathlib.Path(self.paths["DROPBEAR_STATE_PATH"]).write_text(
+            json.dumps({"choice": "2019.78"}))
         def fake_switch(choice, restart=True):
             if choice == "2019.78":
                 raise manage.ManageError(
@@ -192,13 +196,9 @@ class Releases(DropbearBase):
         self.assertIn("could not be set up", out.getvalue())
         self.assertIn("libc6-dev Depends libc6", out.getvalue())
 
-    def test_apply_retries_default_after_fallback(self):
-        # A fallback to Latest is not an explicit choice: the next
-        # install retries 2019.78 (deps may be fixed by then), and
-        # only an explicit switch (which clears fallback_from)
-        # makes Latest stick.
+    def test_apply_uses_distro_for_legacy_automatic_fallback(self):
         pathlib.Path(self.paths["DROPBEAR_STATE_PATH"]).write_text(
-            json.dumps({"choice": "latest",
+            json.dumps({"choice": "2020.81",
                         "fallback_from": "2019.78"}))
         calls = []
         def fake_switch(choice, restart=True):
@@ -206,8 +206,8 @@ class Releases(DropbearBase):
             return choice
         with mock.patch.object(manage, "dropbear_switch",
                                side_effect=fake_switch):
-            self.assertEqual(manage.dropbear_apply(), "2019.78")
-        self.assertEqual(calls, ["2019.78"])
+            self.assertEqual(manage.dropbear_apply(), "latest")
+        self.assertEqual(calls, ["latest"])
         # Explicit Latest (no fallback_from) is preserved.
         pathlib.Path(self.paths["DROPBEAR_STATE_PATH"]).write_text(
             json.dumps({"choice": "latest"}))
@@ -415,8 +415,8 @@ class Panels(DropbearBase):
         out = io.StringIO()
         with mock.patch.object(manage, "dropbear_status",
                                return_value=status), \
-                mock.patch.object(manage, "_choose",
-                                  side_effect=[2, 2]), \
+                 mock.patch.object(manage, "_choose",
+                                   side_effect=[1, 2]), \
                 mock.patch.object(manage, "_ask", return_value="RUN"), \
                 mock.patch.object(manage, "dropbear_switch") as switch, \
                 contextlib.redirect_stdout(out):
@@ -430,8 +430,8 @@ class Panels(DropbearBase):
         out = io.StringIO()
         with mock.patch.object(manage, "dropbear_status",
                                return_value=status), \
-                mock.patch.object(manage, "_choose",
-                                  side_effect=[3, None, None]), \
+                 mock.patch.object(manage, "_choose",
+                                   side_effect=[2, None, None]), \
                 contextlib.redirect_stdout(out):
             manage._dropbear_version_menu({})
         self.assertEqual(out.getvalue().count("Older versions"), 2)
@@ -441,14 +441,13 @@ class Panels(DropbearBase):
         text, keyboard = panel.dropbear_screen()
         self.assertIn("Dropbear", text)
         flat = str(keyboard)
-        self.assertIn("dropbear|latest", flat)
-        self.assertIn("dropbear|2019.78", flat)
+        self.assertEqual(flat.count("dropbear|latest"), 1)
         self.assertIn("dropbear|older", flat)
         self.assertIn("dropbear|newer", flat)
         self.assertIn("Older versions", flat)
         self.assertIn("Newer versions", flat)
         # First screen is short: no full version list.
-        for version in ("2020.81", "2018.76", "2022.83", "2026.95"):
+        for version in ("2020.81", "2019.78", "2018.76", "2022.83", "2026.95"):
             self.assertNotIn(f"dropbear|{version}", flat)
         (older_text, older_kb), flow, _c = panel.handle_callback(
             "dropbear|older")

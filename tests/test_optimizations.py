@@ -44,6 +44,96 @@ def load(name, filename):
 
 manage = load("manage_optimizations_under_test", "manage.py")
 ws = load("ws_optimizations_under_test", "ssh_ws_proxy.py")
+telegram = load("telegram_optimizations_under_test", "telegram_bot.py")
+
+
+class TelegramPrivateChat(unittest.TestCase):
+    def setUp(self):
+        self.panel = mock.Mock(toast="pending")
+        self.bot = telegram.Telegram("fake", panel=self.panel)
+        self.bot.call = mock.Mock()
+
+    def assert_ignored(self, update):
+        self.bot.handle_update(update, {7})
+        self.assertEqual(self.panel.mock_calls, [])
+        self.assertEqual(self.panel.toast, "pending")
+        self.assertEqual(self.bot.flows, {})
+        self.bot.call.assert_not_called()
+
+    def test_messages_and_callbacks_require_private_chat_and_admin(self):
+        private = {"id": 7, "type": "private"}
+        for sender, chat_fields in (
+                (7, {"chat": {"id": -1, "type": "group"}}),
+                (7, {"chat": {"id": -1001, "type": "supergroup"}}),
+                (7, {"chat": {"id": -1002, "type": "channel"}}),
+                (7, {"chat": {"id": 7}}),
+                (7, {"chat": {"type": "private"}}),
+                (7, {}),
+                (8, {"chat": private}),
+                (None, {"chat": private})):
+            message = {"message_id": 12, **chat_fields}
+            user = {"id": sender}
+            for update in (
+                    {"message": {**message, "from": user, "text": "/menu"}},
+                    {"callback_query": {"id": "query", "from": user,
+                                        "message": message, "data": "menu"}}):
+                with self.subTest(update=update):
+                    self.assert_ignored(update)
+
+    def test_inline_callback_without_message_is_ignored(self):
+        self.assert_ignored({"callback_query": {
+            "id": "query", "from": {"id": 7},
+            "inline_message_id": "inline", "data": "menu"}})
+
+    def test_private_admin_command_sends_screen(self):
+        screen = ("Menu", None)
+        self.panel.handle_command.return_value = screen
+        self.bot.handle_update({"message": {
+            "chat": {"id": 7, "type": "private"}, "from": {"id": 7},
+            "text": "/menu"}}, {7})
+        self.panel.handle_command.assert_called_once_with("menu", [])
+        self.bot.call.assert_called_once_with("sendMessage",
+                                              self.bot._payload(7, screen))
+
+    def test_private_admin_callback_answers_and_edits(self):
+        screen = ("Menu", None)
+        self.panel.handle_callback.return_value = (screen, None, False)
+        self.bot.handle_update({"callback_query": {
+            "id": "query", "from": {"id": 7}, "data": "menu",
+            "message": {"chat": {"id": 7, "type": "private"},
+                        "message_id": 12}}}, {7})
+        self.panel.handle_callback.assert_called_once_with("menu")
+        payload = self.bot._payload(7, screen)
+        payload["message_id"] = 12
+        self.assertEqual(self.bot.call.call_args_list, [
+            mock.call("answerCallbackQuery", {"callback_query_id": "query"}),
+            mock.call("editMessageText", payload)])
+
+
+class TelegramAccountCards(unittest.TestCase):
+    def card_text(self, proto):
+        panel = telegram.Panel(mg=manage)
+        state = {"domain": "vpn.example.com"}
+        acct = {"protocol": proto, "name": "alice", "secret": "test",
+                "expiry": "2099-01-01"}
+        with mock.patch.object(manage, "links_for", return_value=[]):
+            return panel.card(proto, acct, state)[0]
+
+    def test_hysteria_uses_domain_for_sni_with_cert_verification(self):
+        text = self.card_text("hysteria")
+        self.assertIn("Domain / SNI <code>vpn.example.com</code>", text)
+        self.assertIn("Verify the server's TLS certificate.", text)
+        self.assertNotIn("Allow Insecure", text)
+
+    def test_xray_cards_describe_tls_ws_and_grpc(self):
+        for proto in ("vmess", "vless", "trojan", "shadowsocks"):
+            with self.subTest(proto=proto):
+                text = self.card_text(proto)
+                self.assertIn("WS TLS <code>443 / 8443 / 2096 / 2087", text)
+                self.assertNotIn("80 / 8080 / 8880", text)
+                if proto != "shadowsocks":
+                    self.assertIn("gRPC TLS <code>443 / 2053", text)
+                    self.assertNotIn("443/80/2053", text)
 
 # Captured shapes: the live v1.0.1 box (kernel mq + fq_codel), the same
 # tree after recreating the root with a handle, single queues, and the
@@ -410,13 +500,13 @@ class InstallerLines(unittest.TestCase):
     def test_version_and_manifest(self):
         self.assertEqual(
             re.findall(r'(?m)^SCRIPT_VERSION="([^"]+)"$', INSTALL),
-            ["1.0.8"])
+            ["2.0.0"])
         manifest = json.loads((ROOT / "versions.json").read_text())
-        self.assertIn([v["version"] for v in manifest["versions"]],
-                      (["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.0.6", "1.0.7"],
-                       ["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.0.6", "1.0.7", "1.0.8"]))  # before/after manifest
+        self.assertEqual(manifest["edition"], "vps-autoscript-hardening")
+        self.assertEqual(manifest["versions"], [])
+        self.assertEqual(manage.validate_versions_manifest(manifest), manifest)
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        self.assertRegex(changelog, r"(?m)^## v?1\.0\.2$")
+        self.assertRegex(changelog, r"(?m)^## v?2\.0\.0\b")
 
 
 
@@ -488,7 +578,8 @@ class DnsttOnOpenSsh(unittest.TestCase):
 
     def test_root_denied_only_on_the_loopback_route(self):
         self.assertIn("Match Address 127.0.0.1 LocalPort 2223\n"
-                      "    PermitRootLogin no\nMatch all\n", INSTALL)
+                      "    PermitRootLogin no\nMatch Group vps-tunnel\n",
+                      INSTALL)
         # No global PermitRootLogin: public root stays as found.
         self.assertEqual(INSTALL.count("PermitRootLogin no"), 1)
         self.assertIn("ignoreip = 127.0.0.1/8 ::1", INSTALL)
@@ -720,7 +811,9 @@ class ConnectLatency(unittest.TestCase):
         # Root block still after it, Match all still ends the drop-in.
         self.assertLess(INSTALL.index("Match LocalPort 2222"),
                         INSTALL.index("Match Address 127.0.0.1 LocalPort 2223"))
-        self.assertIn("    PermitRootLogin no\nMatch all\n", INSTALL)
+        drop_in = INSTALL.split(
+            "cat > /etc/ssh/sshd_config.d/99-vps-autoscript.conf <<EOF\n", 1)[1]
+        self.assertTrue(drop_in.split("\nEOF", 1)[0].endswith("\nMatch all"))
 
     def test_tls_resumption_and_inspect_unchanged(self):
         self.assertNotIn("no-tls-tickets\n", INSTALL)
@@ -2023,19 +2116,17 @@ class MeasuredBoosters(unittest.TestCase):
         self.assertIn("htb", run.call_args_list[0][0][0])
 
 
-class GrpcOn443And80(unittest.TestCase):
-    """gRPC 443/80 beside 2053: preface routing last, ALPN order,
-    loopback h2c, real-IP header, and every link old and new."""
+class TlsTransports(unittest.TestCase):
+    """Xray TLS routing and shares, loopback backends, and Hysteria SNI."""
 
-    NOTE = ("gRPC links are port-specific (443/80/2053); "
-            "port 80 has no TLS.")
+    NOTE = "gRPC links require TLS on port 443 or 2053."
 
     def setUp(self):
         i18n = getattr(manage, "i18n", None)
         if i18n is not None:
             i18n.set_language("en")
 
-    def test_haproxy_preface_last_443_80_only_never_alpn(self):
+    def test_haproxy_routes_xray_and_profiles_only_on_tls(self):
         start = INSTALL.index("\nhaproxy_routes() {")
         body = INSTALL[start:INSTALL.index("\n}\n", start)]
         self.assertIn("acl p_h2      req.payload(0,16) -m bin "
@@ -2043,12 +2134,22 @@ class GrpcOn443And80(unittest.TestCase):
         self.assertEqual(
             bytes.fromhex("505249202a20485454502f322e300d0a"),
             b"PRI * HTTP/2.0\r\n")
-        uses = [line.split()[1] for line in body.splitlines()
-                if line.strip().startswith("use_backend")]
-        self.assertEqual(uses, ["ssh_ws", "ovpn_ws", "vmess", "vless",
-                                "trojan", "ss", "web", "grpc_h2c"])
-        self.assertIn("use_backend grpc_h2c if p_h2 { dst_port 80 443 }",
-                      body)
+        before_tls, tls = body.split('if [[ "$transport" == "tls" ]]; then\n', 1)
+        tls, after_tls = tls.split("\n    fi", 1)
+        plain = before_tls.split('if [[ "$transport" == "plain" ]]; then\n', 1)[1]
+        plain_reject = plain.split("\n    fi", 1)[0]
+        self.assertIn("tcp-request content reject if p_vmess or p_vless or "
+                      "p_trojan or p_ss or p_profiles or p_h2", plain_reject)
+        self.assertLess(body.index("tcp-request content reject"),
+                        body.index("tcp-request content accept"))
+        backends = r"(?m)^ +use_backend (\w+)"
+        self.assertEqual(re.findall(backends, before_tls + after_tls),
+                         ["ssh_ws", "ovpn_ws", "web"])
+        self.assertEqual(re.findall(backends, tls),
+                         ["vmess", "vless", "trojan", "ss", "profiles", "grpc_h2c"])
+        self.assertRegex(before_tls, r"(?m)^ +use_backend web +if p_acme$")
+        self.assertRegex(tls, r"(?m)^ +use_backend profiles +if p_profiles$")
+        self.assertIn("use_backend grpc_h2c if p_h2 { dst_port 443 }", tls)
         self.assertLess(body.index("grpc_h2c if"),
                         body.index("default_backend ssh_payload"))
         # Inspection is untouched: one delay, one newline accept rule.
@@ -2058,6 +2159,27 @@ class GrpcOn443And80(unittest.TestCase):
             self.assertNotIn(never, body)
         self.assertIn("backend grpc_h2c\n    server nginx "
                       "127.0.0.1:10008 send-proxy-v2", INSTALL)
+
+        frontends = INSTALL.split("\nfrontend http_in\n", 1)[1]
+        frontends = frontends.split("\nbackend vmess\n", 1)[0]
+        http, https = frontends.split("\nfrontend https_in\n", 1)
+        self.assertIn("haproxy_routes plain", http)
+        self.assertNotIn("haproxy_routes tls", http)
+        self.assertIn("haproxy_routes tls", https)
+        self.assertNotIn("haproxy_routes plain", https)
+
+    def test_acme_and_profile_downloads_have_separate_backends(self):
+        self.assertIn("backend web\n    server nginx 127.0.0.1:10080\n", INSTALL)
+        self.assertIn("backend profiles\n    server nginx 127.0.0.1:10081\n", INSTALL)
+        servers = INSTALL.split("listen 127.0.0.1:10080 default_server;", 1)[1]
+        acme, profiles = servers.split("listen 127.0.0.1:10081 default_server;", 1)
+        profiles = profiles.split("\nEOF\n", 1)[0]
+        self.assertIn("location /.well-known/acme-challenge/", acme)
+        self.assertNotIn("location /clients-", acme)
+        self.assertIn("location /clients-$DOWNLOAD_TOKEN/", profiles)
+        self.assertNotIn("location /.well-known/acme-challenge/", profiles)
+        for server in (acme, profiles):
+            self.assertIn("location / { return 404; }", server)
 
     def test_alpn_http11_first_on_443_only(self):
         binds = [line.strip() for line in INSTALL.splitlines()
@@ -2107,111 +2229,118 @@ class GrpcOn443And80(unittest.TestCase):
             if inbound["tag"].endswith("-ws"):
                 self.assertNotIn("sockopt", inbound["streamSettings"])
 
-    def test_links_every_protocol_transport_port_old_kept(self):
+    def test_xray_shares_keep_tls_transports_and_direct_shadowsocks(self):
         import base64
         import urllib.parse
-        state = {"domain": "example.com"}
+        domain = "vpn.example.com"
+        state = {"domain": domain}
         secret = "11111111-2222-3333-4444-555555555555"
         for proto in ("vmess", "vless", "trojan"):
+            spec = manage.PROTOCOLS[proto]
             links = manage.links_for(
-                state, {"protocol": proto, "name": "a",
-                        "secret": secret})
-            self.assertEqual(
-                [label for label, _l in links],
-                ["WS TLS 443", "WS 80", "gRPC TLS 443", "gRPC 80",
-                 "gRPC TLS 2053"], proto)
-            service = manage.PROTOCOLS[proto]["grpc_service"]
-            for (label, link), port, tls in zip(
-                    links[2:], (443, 80, 2053), (True, False, True)):
-                if proto == "vmess":
-                    data = json.loads(base64.b64decode(link[8:]))
-                    self.assertEqual(
-                        (data["port"], data["net"], data["path"],
-                         data["tls"]),
-                        (str(port), "grpc", service,
-                         "tls" if tls else ""), label)
-                    self.assertEqual(data.get("alpn"),
-                                     "h2" if tls else None, label)
-                    self.assertEqual(data["sni"],
-                                     "example.com" if tls else "")
-                else:
-                    parsed = urllib.parse.urlparse(link)
-                    query = dict(urllib.parse.parse_qsl(parsed.query))
-                    self.assertEqual(parsed.port, port, label)
-                    self.assertEqual(query["type"], "grpc")
-                    self.assertEqual(query["serviceName"], service)
-                    self.assertEqual(query["security"],
-                                     "tls" if tls else "none")
-                    self.assertEqual(query.get("alpn"),
-                                     "h2" if tls else None, label)
-                    self.assertEqual(query.get("sni"),
-                                     "example.com" if tls else None)
-            # WS links are exactly the old two ports and paths.
-            for (_label, link), port in zip(links[:2], (443, 80)):
-                if proto == "vmess":
-                    data = json.loads(base64.b64decode(link[8:]))
-                    self.assertEqual((data["port"], data["net"],
-                                      data["path"]),
-                                     (str(port), "ws",
-                                      manage.PROTOCOLS[proto]["path"]))
-                    self.assertNotIn("alpn", data)
-                else:
-                    parsed = urllib.parse.urlparse(link)
-                    query = dict(urllib.parse.parse_qsl(parsed.query))
-                    self.assertEqual((parsed.port, query["type"],
-                                      query["path"]),
-                                     (port, "ws",
-                                      manage.PROTOCOLS[proto]["path"]))
+                state, {"protocol": proto, "name": "a", "secret": secret})
+            self.assertEqual([label for label, _ in links],
+                             ["WS TLS 443", "gRPC TLS 443", "gRPC TLS 2053"], proto)
+            transports = ((443, "ws", spec["path"]),
+                          (443, "grpc", spec["grpc_service"]),
+                          (2053, "grpc", spec["grpc_service"]))
+            for (label, link), (port, network, path) in zip(links, transports):
+                with self.subTest(proto=proto, label=label):
+                    if proto == "vmess":
+                        self.assertTrue(link.startswith("vmess://"))
+                        data = json.loads(base64.b64decode(link[8:]))
+                        self.assertEqual(data["add"], domain)
+                        self.assertEqual((data["port"], data["net"], data["path"]),
+                                         (str(port), network, path))
+                        self.assertEqual((data["tls"], data["sni"]), ("tls", domain))
+                        alpn = data.get("alpn")
+                    else:
+                        parsed = urllib.parse.urlsplit(link)
+                        query = dict(urllib.parse.parse_qsl(parsed.query))
+                        self.assertEqual(
+                            (parsed.scheme, parsed.hostname, parsed.port),
+                            (proto, domain, port))
+                        self.assertEqual(query["type"], network)
+                        path_key = "path" if network == "ws" else "serviceName"
+                        self.assertEqual(query[path_key], path)
+                        self.assertEqual((query["security"], query["sni"]),
+                                         ("tls", domain))
+                        alpn = query.get("alpn")
+                    self.assertEqual(alpn, "h2" if network == "grpc" else None)
         ss = manage.links_for(state, {"protocol": "shadowsocks",
                                       "name": "a", "secret": "s" * 24})
-        self.assertEqual([label for label, _l in ss],
-                         ["WS TLS 443", "WS 80", "direct 8388 TCP/UDP"])
-        self.assertNotIn("grpc", " ".join(l for _x, l in ss))
+        self.assertEqual([label for label, _ in ss],
+                         ["WS TLS 443", "direct 8388 TCP/UDP"])
+        ws_share, direct = [urllib.parse.urlsplit(link) for _, link in ss]
+        self.assertEqual((ws_share.scheme, ws_share.hostname, ws_share.port),
+                         ("ss", domain, 443))
+        self.assertEqual(dict(urllib.parse.parse_qsl(ws_share.query)), {
+            "type": "ws", "security": "tls", "sni": domain, "host": domain,
+            "path": manage.PROTOCOLS["shadowsocks"]["path"]})
+        self.assertEqual(
+            (direct.scheme, direct.hostname, direct.port, direct.query),
+            ("ss", domain, 8388, ""))
 
-    def test_panels_ports_status_and_carve_out(self):
-        sources = {"manage.py": (ROOT / "manage.py").read_text(
-                       encoding="utf-8"),
-                   "telegram_bot.py": (ROOT / "telegram_bot.py").read_text(
-                       encoding="utf-8")}
-        if (ROOT / "web_panel.py").exists():
-            sources["web_panel.py"] = (ROOT / "web_panel.py").read_text(
-                encoding="utf-8")
-        for name, source in sources.items():
-            self.assertIn("443 TLS / 80 / 2053 TLS", source, name)
-            self.assertIn(self.NOTE, source, name)
-            self.assertNotIn("2053  ·  service", source, name)
-        self.assertIn("PRI * HTTP/2.0 goes to gRPC, not SSH",
-                      sources["manage.py"])
-        if "web_panel.py" in sources:
-            self.assertIn("PRI * HTTP/2.0 goes to gRPC, not SSH",
-                          sources["web_panel.py"])
+    def test_hysteria_shares_use_domain_sni_without_disabling_verification(self):
+        import urllib.parse
+        domain = "vpn.example.com"
+        links = manage.links_for({"domain": domain}, {
+            "protocol": "hysteria", "name": "a", "secret": "placeholder"})
+        self.assertEqual(len(links), 3)
+        for (label, link), ports in zip(links, ("53", "443", "443,20000-30000")):
+            with self.subTest(label=label):
+                parsed = urllib.parse.urlsplit(link)
+                self.assertEqual(parsed.scheme, "hysteria2")
+                self.assertEqual(parsed.netloc.rsplit("@", 1)[-1],
+                                 f"{domain}:{ports}")
+                query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+                self.assertEqual(query["sni"], [domain])
+                self.assertNotIn("insecure", query)
+
+    def test_terminal_card_advertises_tls_grpc(self):
+        with mock.patch.object(manage, "_term_width", return_value=80), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            manage.show_xray({"domain": "example.com"}, {
+                "protocol": "trojan", "name": "a", "secret": "placeholder",
+                "expiry": "2099-01-01"})
+        self.assertIn("443 TLS / 2053 TLS", out.getvalue())
+        self.assertIn(self.NOTE, out.getvalue())
+        self.assertNotIn("gRPC 80", out.getvalue())
+
+    def test_ports_status_matches_tls_and_loopback_listeners(self):
         rows = {ports: what for _p, ports, what in manage.PORT_TABLE}
         self.assertEqual(rows["127.0.0.1:10008"],
                          "nginx gRPC behind HAProxy (loopback)")
         self.assertIn("gRPC on 443 only", rows["443/8443/2096/2087"])
-        self.assertIn("gRPC on 80 only", rows["80/8080/8880"])
-        self.assertIn("2053", rows)
+        self.assertIn("ACME", rows["80/8080/8880"])
+        self.assertIn("gRPC TLS", rows["2053"])
+        self.assertIn("TLS profile", rows["127.0.0.1:10080/10081"])
         nginx = next(g for g in manage._STATUS_GROUPS if g[0] == "nginx")
-        self.assertEqual(nginx[3], (("tcp", 2053), ("tcp", 10008),
-                                    ("tcp", 10080)))
+        with self.subTest(transport="plain"):
+            self.assertNotIn("gRPC on 80", rows["80/8080/8880"])
+        with self.subTest(service="nginx"):
+            self.assertCountEqual(nginx[3], (("tcp", 2053), ("tcp", 10008),
+                                             ("tcp", 10080), ("tcp", 10081)))
 
-    def test_global_catalogue_and_installer_summaries(self):
+    def test_installer_summary_advertises_tls_transports(self):
+        summary = INSTALL.split("\nVersion:       © TECHCLIN", 1)[1]
+        self.assertIn("Xray WS TLS:   443", summary)
+        self.assertIn("Xray gRPC:     443 TLS, 2053 TLS\n", summary)
+        self.assertIn("Xray transports and profile downloads require TLS.", summary)
+        self.assertIn("8388 TCP/UDP direct", summary)
+
+    def test_global_catalogue(self):
         i18n = getattr(manage, "i18n", None)
         if i18n is None:
             self.skipTest("not the multi-language edition")
-        wanted = ["gRPC TLS 443", "gRPC 80", "gRPC TLS 2053", self.NOTE,
-                  "nginx gRPC behind HAProxy (loopback)",
-                  "HAProxy TLS: WS/payload to SSH; gRPC on 443 only",
-                  "HAProxy HTTP: WS/payload/ACME; gRPC on 80 only"]
+        wanted = ["gRPC TLS 443", "gRPC TLS 2053", self.NOTE,
+                  "nginx gRPC behind HAProxy (loopback)"]
         for message in wanted:
             index = i18n.MESSAGES.index(message)
             for code, rows in i18n.TRANSLATIONS.items():
                 self.assertTrue(rows[index].strip(), (code, message))
                 self.assertEqual(i18n.placeholders(rows[index]),
                                  i18n.placeholders(message))
-        self.assertEqual(INSTALL.count("443 TLS, 80 plain (no TLS), "
-                                       "2053 TLS"), 14)
-        self.assertGreaterEqual(INSTALL.count("PRI * HTTP/2.0"), 14)
 
 
 if __name__ == "__main__":

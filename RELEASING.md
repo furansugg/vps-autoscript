@@ -4,6 +4,11 @@ How **vps-autoscript** versions are numbered and cut. The same rules apply
 in every edition; each edition versions independently, in its own repo,
 with its own `versions.json`.
 
+The `hardening` branch uses the separate `vps-autoscript-hardening`
+edition and reads its own manifest. Do not copy upstream release entries:
+doing so would let an update or rollback reinstall the unhardened code.
+Leave the manifest empty until the fork has a staging-tested release.
+
 ## Numbering
 
 `X.Y.Z`, stored without the `v` (people may type `v1.0.0`; files never do).
@@ -25,7 +30,8 @@ with its own `versions.json`.
    component changed.
 2. Test it: the local tests, and a real install on a real box where the
    change warrants one. Judge the install by its verification section.
-3. Push the **code commit** to main. Note its exact 40-hex commit.
+3. Push the **code commit** to the edition's branch (`hardening` for this
+   fork). Note its exact 40-hex commit.
 4. In a separate **manifest commit**, add the release to `versions.json`:
 
    ```json
@@ -48,7 +54,7 @@ with its own `versions.json`.
 
 The manifest commit is separate on purpose: the manifest must name a
 commit that already exists, and a commit cannot contain its own hash.
-Until step 4 lands, the code is on main but **not released** — update
+Until step 4 lands, the code is on the branch but **not released** — update
 checks will not offer it. That is also why `versions.json` starts empty:
 v1.0.0's code commit does not exist until it is pushed.
 

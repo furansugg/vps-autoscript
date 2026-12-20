@@ -165,23 +165,26 @@ class DownloadAudit(unittest.TestCase):
     def test_every_curl_output_is_a_verified_temp_file(self):
         # The whole audit in one list. A new download has to be added
         # here on purpose, temp-first and verified, or this fails:
-        # components ($tmp, pinned hash + compile), the Xray installer
-        # (mktemp, non-empty + bash -n), Hysteria2 (temp in LIB_DIR,
+        # components ($tmp, pinned hash + compile), both Xray inputs
+        # (private stage, pinned hashes), Hysteria2 (temp in LIB_DIR,
         # pinned hash), Ookla (temp dir, pinned tarball + binary
         # hashes). The only other curls read api.ipify.org into a
         # variable that is validated before use; DNSTT clones into a
         # temp dir and its pinned commit is verified before building;
         # apt and certbot manage their own stores.
-        targets = re.findall(r'\bcurl\b[^\n]* -o "([^"]+)"', INSTALL)
-        self.assertEqual(targets, ["$tmp", "$XRAY_INSTALLER",
+        targets = re.findall(r'\bcurl\b[^\n]* -o "([^"]+)"',
+                             INSTALL.replace("\\\n", " "))
+        self.assertEqual(targets, ["$tmp", "$stage/install.sh",
+                                    "$stage/xray.zip",
                                    "$HYSTERIA_TMP",
                                    "$DNSTT_TMP/go.tgz",
                                    "$SPEEDTEST_TMP/speedtest.tgz"])
         self.assertNotRegex(INSTALL, r"(?m)^\s*wget\b")
         self.assertNotIn('-o "$dest"', INSTALL)
         # Xray: syntax-checked before any of it runs.
-        self.assertLess(INSTALL.index('bash -n "$XRAY_INSTALLER"'),
-                        INSTALL.index('bash "$XRAY_INSTALLER" install'))
+        self.assertLess(INSTALL.index('bash -n "$stage/install.sh"'),
+                        INSTALL.index('bash "$stage/install.sh" install --local'))
+        self.assertLess(INSTALL.index("sha256_of()"), INSTALL.index("install_pinned_xray\n"))
         # Components: python3 is installed before the compile check.
         self.assertLess(INSTALL.index("python3 ssl-cert"),
                         INSTALL.index("fetch_component manage.py"))
@@ -189,12 +192,63 @@ class DownloadAudit(unittest.TestCase):
     def test_version_and_changelog(self):
         self.assertEqual(
             re.findall(r'(?m)^SCRIPT_VERSION="([^"]+)"$', INSTALL),
-            ["1.0.8"])
+            ["2.0.0"])
         changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertRegex(changelog, r"(?m)^## v1\.0\.4$")
         self.assertIn("2026-12-16", changelog)
         self.assertLess(changelog.index("## v1.0.4"),
-                        changelog.index("## v1.0.3"))
+                         changelog.index("## v1.0.3"))
+
+
+class PinnedXray(unittest.TestCase):
+    def run_install(self, installer_ok=True, archive_ok=True):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            lib = directory / "lib"
+            lib.mkdir()
+            marker = directory / "invoked"
+            installer = b'printf "%s" "$1 $2" > "$TEST_MARKER"\n'
+            archive = b"test archive"
+            (directory / "installer").write_bytes(installer)
+            (directory / "archive").write_bytes(archive)
+            function = re.search(
+                r"(?ms)^install_pinned_xray\(\) \(.*?^\)\n", INSTALL).group(0)
+            die = re.search(r"(?m)^die\(\).*$\n", INSTALL).group(0)
+            harness = """set -Eeuo pipefail
+sha256_of() { sha256sum "$1" | cut -d ' ' -f 1; }
+curl() {
+    case "$4" in
+        */install.sh) cp "$TEST_INPUT/installer" "$4" ;;
+        */xray.zip) cp "$TEST_INPUT/archive" "$4" ;;
+        *) return 1 ;;
+    esac
+}
+"""
+            got = subprocess.run(
+                ["bash", "-c", harness + die + function + "install_pinned_xray"],
+                env={**os.environ, "LIB_DIR": str(lib),
+                     "XRAY_INSTALL_COMMIT": "0" * 40, "XRAY_VERSION": "v0.0.0",
+                     "XRAY_INSTALL_SHA256": sha(installer if installer_ok else b""),
+                     "XRAY_ARCHIVE_SHA256": sha(archive if archive_ok else b""),
+                     "TEST_INPUT": str(directory), "TEST_MARKER": str(marker)},
+                capture_output=True, text=True, timeout=30)
+            self.assertEqual(list(lib.iterdir()), [])
+            return got, marker.read_text() if marker.is_file() else None
+
+    def test_checked_archive_is_installed_in_local_mode(self):
+        got, marker = self.run_install()
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertEqual(marker, "install --local")
+
+    def test_mismatch_rejects_each_artifact_before_install(self):
+        for artifact in ("installer", "archive"):
+            with self.subTest(artifact=artifact):
+                got, marker = self.run_install(
+                    installer_ok=artifact != "installer",
+                    archive_ok=artifact != "archive")
+                self.assertNotEqual(got.returncode, 0)
+                self.assertIsNone(marker)
+                self.assertIn(f"Xray {artifact} SHA-256 mismatch", got.stderr)
 
 
 if __name__ == "__main__":
